@@ -356,7 +356,7 @@ const program = new Command();
 program
   .name('firecrawl')
   .description(
-    'Command-line interface for Firecrawl, the context API for AI agents: search, scrape, and interact with the web'
+    'Firecrawl CLI. Search, scrape and interact with the web from your terminal or any coding agent.'
   )
   .version(packageJson.version)
   .option(
