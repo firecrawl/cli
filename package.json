@@ -4,7 +4,7 @@
   "publishConfig": {
     "tag": "latest"
   },
-  "description": "Command-line interface for Firecrawl. Search, scrape, parse, crawl, map, interact, run agent jobs, and monitor changes directly from your terminal, including research papers, developer sources, and government sources.",
+  "description": "Firecrawl CLI. Search, scrape and interact with the web from your terminal or any coding agent.",
   "main": "dist/index.js",
   "bin": {
     "firecrawl": "dist/launcher.js"
@@ -38,6 +38,8 @@
   "keywords": [
     "firecrawl",
     "cli",
+    "ai-agents",
+    "knowledge-infrastructure",
     "web-scraping",
     "crawler",
     "scraper",

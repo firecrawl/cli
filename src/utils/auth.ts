@@ -710,7 +710,9 @@ function printBanner(): void {
   console.log(
     `  ${orange}🔥 ${bold}firecrawl${reset} ${dim}cli${reset} ${dim}v${version}${reset}`
   );
-  console.log(`  ${dim}The context API for AI agents${reset}`);
+  console.log(
+    `  ${dim}Knowledge infrastructure to make your agents smarter${reset}`
+  );
   console.log('');
 }
 
