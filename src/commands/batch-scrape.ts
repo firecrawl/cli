@@ -250,7 +250,7 @@ export async function handleBatchScrapeCommand(
   const finalStatus = !started && result.data ? result.data.status : undefined;
   if (
     options.wait &&
-    !options.cancel &&
+    !options.jobId &&
     (finalStatus === 'failed' || finalStatus === 'cancelled')
   ) {
     console.error(`Error: Batch scrape ${finalStatus}.`);

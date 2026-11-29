@@ -531,4 +531,21 @@ describe('handleBatchScrapeCommand exit status', () => {
 
     expect(process.exitCode).toBeUndefined();
   });
+
+  for (const status of ['failed', 'cancelled']) {
+    it(`should leave the exit status alone when reading a ${status} job with --wait`, async () => {
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      mockClient.getBatchScrapeStatus.mockResolvedValue({
+        id: JOB_ID,
+        status,
+        total: 2,
+        completed: 0,
+        data: [],
+      });
+
+      await handleBatchScrapeCommand({ jobId: JOB_ID, wait: true });
+
+      expect(process.exitCode).toBeUndefined();
+    });
+  }
 });
