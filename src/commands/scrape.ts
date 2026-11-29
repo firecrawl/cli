@@ -660,7 +660,7 @@ export async function handleAllScrapeCommand(
           } catch (error) {
             // Skip the screenshot but tell the user it is missing
             process.stderr.write(
-              `Warning: could not download screenshot for ${url} (${error instanceof Error ? error.message : String(error)})\n`
+              `Warning: could not download or save screenshot for ${url} (${error instanceof Error ? error.message : String(error)})\n`
             );
           }
         }

@@ -90,12 +90,38 @@ describe('handleAllScrapeCommand screenshot download', () => {
   });
 
   it('warns when the screenshot download throws', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockRejectedValue(new Error('network down'))
+    );
 
     await run();
 
     expect(stderr).toContain(
-      'Warning: could not download screenshot for https://example.com/page (network down)'
+      'Warning: could not download or save screenshot for https://example.com/page (network down)'
+    );
+  });
+
+  it('does not blame the download when saving the screenshot fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        arrayBuffer: async () => new ArrayBuffer(4),
+      })
+    );
+    // A directory where the file should go makes the real write fail (EISDIR)
+    fs.mkdirSync(
+      path.join('.firecrawl', 'example.com', 'page', 'screenshot.png'),
+      {
+        recursive: true,
+      }
+    );
+
+    await run();
+
+    expect(stderr).toContain(
+      'Warning: could not download or save screenshot for https://example.com/page (EISDIR'
     );
   });
 });
