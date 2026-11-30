@@ -10,6 +10,7 @@ import { withoutResultPrices } from '../utils/alexandria-prices';
 import {
   feedbackTokenScope,
   recordFeedbackTokens,
+  ROUTER_CAPABILITIES,
 } from '../utils/alexandria-feedback-tokens';
 import { TERMS_DASHBOARD_URL } from './terms';
 
@@ -230,11 +231,14 @@ export async function requestAlexandria(
         creditsCost: result.creditsCost,
       },
     };
+    // A Firecrawl router's token is kept for the session rating, with no ref of its own.
     const tokened = (
       Array.isArray(result.alexandria) ? result.alexandria : []
     ).filter(
       (item: any) =>
-        typeof item?.feedbackToken === 'string' && item.provider !== 'firecrawl'
+        typeof item?.feedbackToken === 'string' &&
+        (item.provider !== 'firecrawl' ||
+          ROUTER_CAPABILITIES.has(item.capability))
     );
     const refs = recordFeedbackTokens(
       feedbackTokenScope(getApiKey(options.apiKey)),
@@ -242,7 +246,7 @@ export async function requestAlexandria(
     );
     if (options.showReceipt !== false)
       tokened.forEach((item, i) => {
-        if (refs[i])
+        if (refs[i] && item.provider !== 'firecrawl')
           console.error(
             `Feedback ref ${refs[i]}: ${item.provider}/${item.capability}`
           );

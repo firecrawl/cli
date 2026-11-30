@@ -19,6 +19,11 @@ import { getConfigDirectoryPath } from './credentials';
 
 export const FEEDBACK_TOKEN_LIMIT = 20;
 export const FEEDBACK_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+/** Firecrawl routers whose ratings count for the provider lines that answered them. */
+export const ROUTER_CAPABILITIES: ReadonlySet<string> = new Set([
+  'enrich/auto',
+  'enrich/waterfall',
+]);
 const LOCK_WAIT_MS = 2000;
 const LOCK_STALE_MS = 10_000;
 
