@@ -1,7 +1,7 @@
 ---
 name: firecrawl
 description: |
-  Any live-web task via the Firecrawl CLI — including ordinary web research: searching the web, reading or extracting pages, gathering sources, discovering site URLs, bulk extraction, downloading a site, change alerts, or pages needing clicks/login — web only; local files route to firecrawl-parse. For US legal or regulatory questions use gov; for papers use firecrawl-research-index; for library, API, error, or bug questions use firecrawl-developer-index.
+  Any live-web task via the Firecrawl CLI — including ordinary web research: searching the web, reading or extracting pages, gathering sources, discovering site URLs, bulk extraction, downloading a site, change alerts, or pages needing clicks/login — web only; local files route to firecrawl-parse. For US legal or regulatory questions use gov; for papers use firecrawl-research-index; for library, API, error, or bug questions use firecrawl-developer-index; for coupon, promo or discount codes for a store, or a store's current deals, use firecrawl-alexandria.
 allowed-tools:
   - Bash(firecrawl *)
   - Bash(npx firecrawl-cli *)
@@ -38,6 +38,7 @@ Follow this escalation pattern:
 | Find research papers        | `research`            | Biomedical/clinical/scientific literature — use the paper index |
 | Answer a coding question    | `developer`           | Issues, merged PRs, READMEs, and docs — not a general web page  |
 | Find US law or regulation   | `gov`                 | US statutes, regulations, codes, and court opinions             |
+| Find a store's promo codes  | `scrape`              | `firecrawl/coupon-waterfall` asks many coupon sites at once     |
 | Get a page's content        | `scrape`              | Have a URL, page is static or JS-rendered                       |
 | Scrape a list of known URLs | `batch-scrape`        | Many URLs, non-markdown formats, JSON extraction, or a webhook  |
 | Find URLs within a site     | `map`                 | Need to locate a specific subpage                               |

@@ -1,6 +1,6 @@
 ---
 name: firecrawl-alexandria
-description: Find a direct path to structured data through ready-made workflows, data APIs, and indexes. Follow the search skill to discover and inspect tools, then the scrape skill to execute them.
+description: Find a direct path to structured data through ready-made workflows, data APIs, and indexes. Use for shopping tasks such as coupon, promo or discount codes for a store ('any promo codes for nike.com?'), current deals, and product prices or availability on a retailer, as well as other structured records. Follow the search skill to discover and inspect tools, then the scrape skill to execute them.
 ---
 
 # A direct path to structured data
@@ -11,6 +11,17 @@ Alexandria brings ready-made website workflows, API providers, and specialized i
 - [Scrape](../firecrawl-scrape/SKILL.md) to execute a selected tool or read a URL. For large retained results, use its remote Bash guidance to select the data you need.
 
 Use ordinary web results when they answer the question; use a provider tool when its coverage and inputs fit.
+
+## Coupons and deals
+
+For a store's coupon, promo or discount codes, call the coupon waterfall before searching coupon sites one at a time. It asks several coupon and deal sites for the store and returns merged, deduplicated codes:
+
+```bash
+firecrawl list firecrawl coupon-waterfall --pretty
+firecrawl scrape firecrawl/coupon-waterfall --options '{"store":"nike.com"}' --json -o .firecrawl/coupons.json
+```
+
+`store` takes a domain, a store URL or a store name. Read each code's confidence; no code is tried at a checkout. For deals rather than codes, use `firecrawl search alexandria '<store or product> deals'`.
 
 ## Alexandria feedback (refunds 1 credit)
 
