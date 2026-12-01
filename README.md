@@ -398,7 +398,7 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 `--max-resolution` caps the `video` format at `144p`, `240p`, `360p`, `480p`, `720p`, `1080p`, `1440p` or `2160p`, and needs `video` in `--format`. Without it the best quality is returned; when no version fits under the cap, the smallest one is. `batch-scrape` takes the same flag, and `crawl --scrape-options` takes the object form, `{"formats":[{"type":"video","maxResolution":"480p"}]}`.
 
 ```bash
-firecrawl scrape https://example.com/watch --format video --max-resolution 480p
+firecrawl scrape "https://www.youtube.com/watch?v=jNQXAC9IVRw" --format video --max-resolution 480p
 ```
 
 #### Examples

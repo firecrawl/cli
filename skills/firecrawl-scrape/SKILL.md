@@ -130,10 +130,10 @@ The cap applies to each PDF, not the whole command or total credits. Extra forma
 
 ## Video
 
-`--format video` returns a link to the page's video. Add `--max-resolution` (`144p`, `240p`, `360p`, `480p`, `720p`, `1080p`, `1440p` or `2160p`) to cap its resolution; without it the best quality is returned:
+`--format video` returns a link to the page's video. Add `--max-resolution` (`144p`, `240p`, `360p`, `480p`, `720p`, `1080p`, `1440p` or `2160p`) to cap its resolution; without it the best quality is returned. When no version fits under the cap, the smallest available one is returned:
 
 ```bash
-firecrawl scrape "https://example.com/watch" --format video --max-resolution 480p --json -o .firecrawl/video.json
+firecrawl scrape "https://www.youtube.com/watch?v=jNQXAC9IVRw" --format video --max-resolution 480p --json -o .firecrawl/video.json
 ```
 
 ## Tips
