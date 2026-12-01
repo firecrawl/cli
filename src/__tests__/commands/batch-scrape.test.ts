@@ -100,6 +100,38 @@ describe('executeBatchScrape', () => {
     });
   });
 
+  describe('maxResolution', () => {
+    it('sends --max-resolution on the video format', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: '' });
+
+      await executeBatchScrape({
+        urls: URLS,
+        format: 'markdown,video',
+        maxResolution: '720p',
+      });
+
+      expect(mockClient.startBatchScrape).toHaveBeenCalledWith(URLS, {
+        options: {
+          formats: ['markdown', { type: 'video', maxResolution: '720p' }],
+        },
+        integration: 'cli',
+      });
+    });
+
+    it('refuses a preset outside the list in --scrape-options', async () => {
+      const result = await executeBatchScrape({
+        urls: URLS,
+        scrapeOptions: { formats: [{ type: 'video', maxResolution: '500p' }] },
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        'maxResolution must be one of 144p, 240p, 360p, 480p, 720p, 1080p, 1440p, 2160p.'
+      );
+      expect(mockClient.startBatchScrape).not.toHaveBeenCalled();
+    });
+  });
+
   describe('start (no wait)', () => {
     it('starts a batch job and returns the job ID', async () => {
       mockClient.startBatchScrape.mockResolvedValue({

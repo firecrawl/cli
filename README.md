@@ -351,30 +351,31 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 
 #### Scrape Options
 
-| Option                     | Description                                            |
-| -------------------------- | ------------------------------------------------------ |
-| `-f, --format <formats>`   | Output format(s), comma-separated                      |
-| `-H, --html`               | Shortcut for `--format html`                           |
-| `-S, --summary`            | Shortcut for `--format summary`                        |
-| `--only-main-content`      | Extract only main content (the default)                |
-| `--full-page`              | Keep the whole page, including navs and footers        |
-| `--wait-for <ms>`          | Wait time before scraping (for JS-rendered content)    |
-| `--screenshot`             | Take a screenshot                                      |
-| `--full-page-screenshot`   | Take a full page screenshot                            |
-| `--include-tags <tags>`    | Only include specific HTML tags                        |
-| `--exclude-tags <tags>`    | Exclude specific HTML tags                             |
-| `--max-age <milliseconds>` | Maximum age of cached content in milliseconds          |
-| `--lockdown`               | Enable lockdown mode for the scrape                    |
-| `--redact-pii`             | Redact personally identifiable information from output |
-| `--schema <json>`          | JSON schema for structured extraction                  |
-| `--schema-file <path>`     | Path to JSON schema file for structured extraction     |
-| `--actions <json>`         | JSON actions array to run during scrape                |
-| `--actions-file <path>`    | Path to JSON actions file                              |
-| `--proxy <proxy>`          | Proxy mode for scraping (for example, `auto`, `basic`) |
-| `-o, --output <path>`      | Save output to file                                    |
-| `--json`                   | Output as JSON format                                  |
-| `--pretty`                 | Pretty print JSON output                               |
-| `--timing`                 | Show request timing info                               |
+| Option                      | Description                                            |
+| --------------------------- | ------------------------------------------------------ |
+| `-f, --format <formats>`    | Output format(s), comma-separated                      |
+| `-H, --html`                | Shortcut for `--format html`                           |
+| `-S, --summary`             | Shortcut for `--format summary`                        |
+| `--max-resolution <preset>` | Highest resolution for the `video` format              |
+| `--only-main-content`       | Extract only main content (the default)                |
+| `--full-page`               | Keep the whole page, including navs and footers        |
+| `--wait-for <ms>`           | Wait time before scraping (for JS-rendered content)    |
+| `--screenshot`              | Take a screenshot                                      |
+| `--full-page-screenshot`    | Take a full page screenshot                            |
+| `--include-tags <tags>`     | Only include specific HTML tags                        |
+| `--exclude-tags <tags>`     | Exclude specific HTML tags                             |
+| `--max-age <milliseconds>`  | Maximum age of cached content in milliseconds          |
+| `--lockdown`                | Enable lockdown mode for the scrape                    |
+| `--redact-pii`              | Redact personally identifiable information from output |
+| `--schema <json>`           | JSON schema for structured extraction                  |
+| `--schema-file <path>`      | Path to JSON schema file for structured extraction     |
+| `--actions <json>`          | JSON actions array to run during scrape                |
+| `--actions-file <path>`     | Path to JSON actions file                              |
+| `--proxy <proxy>`           | Proxy mode for scraping (for example, `auto`, `basic`) |
+| `-o, --output <path>`       | Save output to file                                    |
+| `--json`                    | Output as JSON format                                  |
+| `--pretty`                  | Pretty print JSON output                               |
+| `--timing`                  | Show request timing info                               |
 
 #### Available Formats
 
@@ -391,6 +392,14 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 | `changeTracking` | Track changes on the page    |
 | `attributes`     | Page attributes and metadata |
 | `branding`       | Brand identity extraction    |
+| `audio`          | Link to the page's audio     |
+| `video`          | Link to the page's video     |
+
+`--max-resolution` caps the `video` format at `144p`, `240p`, `360p`, `480p`, `720p`, `1080p`, `1440p` or `2160p`, and needs `video` in `--format`. Without it the best quality is returned; when no version fits under the cap, the smallest one is. `batch-scrape` takes the same flag, and `crawl --scrape-options` takes the object form, `{"formats":[{"type":"video","maxResolution":"480p"}]}`.
+
+```bash
+firecrawl scrape https://example.com/watch --format video --max-resolution 480p
+```
 
 #### Examples
 
@@ -839,6 +848,7 @@ firecrawl batch-scrape <job-id> --cancel
 | ------------------------------ | ----------------------------------------------- |
 | `--urls-file <path>`           | File with one URL per line                      |
 | `-f, --format <formats>`       | Output format(s), comma-separated               |
+| `--max-resolution <preset>`    | Highest resolution for the `video` format       |
 | `--only-main-content`          | Extract only main content (the default)         |
 | `--full-page`                  | Keep the whole page, including navs and footers |
 | `--wait-for <ms>`              | Wait time before scraping each page             |

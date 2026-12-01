@@ -94,6 +94,36 @@ describe('executeScrape', () => {
       expect(mockClient.scrape).not.toHaveBeenCalled();
     });
 
+    it('sends maxResolution on the video format', async () => {
+      mockClient.scrape.mockResolvedValue({
+        video: 'https://cdn.example.com/v.mp4',
+      });
+      await executeScrape({
+        url: 'https://example.com/watch',
+        formats: ['markdown', 'video'],
+        maxResolution: '480p',
+      });
+      expect(mockClient.scrape).toHaveBeenCalledWith(
+        'https://example.com/watch',
+        {
+          formats: ['markdown', { type: 'video', maxResolution: '480p' }],
+          integration: 'cli',
+        }
+      );
+    });
+
+    it('refuses maxResolution without the video format before calling the API', async () => {
+      const result = await executeScrape({
+        url: 'https://example.com/watch',
+        maxResolution: '480p',
+      });
+      expect(result.success).toBe(false);
+      expect(result.error).toContain(
+        '--max-resolution applies only to the video format'
+      );
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+    });
+
     it('should pass apiUrl to getClient when provided', async () => {
       const mockResponse = { markdown: '# Test Content' };
       mockClient.scrape.mockResolvedValue(mockResponse);

@@ -86,6 +86,7 @@ import {
   onlyMainContentFlag,
   parseCrawlDelay,
   parseMaxPages,
+  parseMaxResolution,
   parseScrapeOptions,
 } from './utils/options';
 import { isJobId } from './utils/job';
@@ -412,7 +413,12 @@ function createScrapeCommand(): Command {
     .option('-H, --html', 'Output raw HTML (shortcut for --format html)')
     .option(
       '-f, --format <formats>',
-      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding. Single format outputs raw content; multiple formats output JSON.'
+      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding, audio, video. Single format outputs raw content; multiple formats output JSON.'
+    )
+    .option(
+      '--max-resolution <preset>',
+      'Highest resolution for the video format: 144p, 240p, 360p, 480p, 720p, 1080p, 1440p or 2160p (default: best available)',
+      parseMaxResolution
     )
     .option(
       '--max-pages <number>',
@@ -846,7 +852,12 @@ function createBatchScrapeCommand(): Command {
     )
     .option(
       '-f, --format <formats>',
-      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding'
+      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding, audio, video'
+    )
+    .option(
+      '--max-resolution <preset>',
+      'Highest resolution for the video format: 144p, 240p, 360p, 480p, 720p, 1080p, 1440p or 2160p (default: best available)',
+      parseMaxResolution
     )
     .option(
       '--only-main-content',
@@ -967,6 +978,7 @@ function createBatchScrapeCommand(): Command {
         onlyMainContent: onlyMainContentFlag(options),
         waitFor: options.waitFor,
         maxAge: options.maxAge,
+        maxResolution: options.maxResolution,
         schema,
         prompt: options.prompt,
         scrapeOptions,

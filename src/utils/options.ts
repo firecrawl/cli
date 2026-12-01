@@ -7,6 +7,7 @@ import type {
   ScrapeOptions,
   ScrapeFormat,
   ScrapeLocation,
+  VideoMaxResolution,
 } from '../types/scrape';
 
 /**
@@ -24,7 +25,77 @@ const VALID_FORMATS: ScrapeFormat[] = [
   'json',
   'attributes',
   'branding',
+  'audio',
+  'video',
 ];
+
+const VIDEO_MAX_RESOLUTIONS: VideoMaxResolution[] = [
+  '144p',
+  '240p',
+  '360p',
+  '480p',
+  '720p',
+  '1080p',
+  '1440p',
+  '2160p',
+];
+
+const MAX_RESOLUTION_MESSAGE = `maxResolution must be one of ${VIDEO_MAX_RESOLUTIONS.join(', ')}.`;
+
+function isVideoFormat(format: unknown): boolean {
+  return (
+    format === 'video' ||
+    (typeof format === 'object' &&
+      format !== null &&
+      (format as { type?: unknown }).type === 'video')
+  );
+}
+
+export function parseMaxResolution(value: string): VideoMaxResolution {
+  const preset = VIDEO_MAX_RESOLUTIONS.find(
+    (resolution) => resolution === value.trim().toLowerCase()
+  );
+  if (!preset) {
+    throw new InvalidArgumentError(MAX_RESOLUTION_MESSAGE);
+  }
+  return preset;
+}
+
+/**
+ * Checks maxResolution on video format objects, and applies a --max-resolution
+ * value to the video format, which must be in the list.
+ */
+export function withMaxResolution(
+  formats: unknown[],
+  maxResolution?: VideoMaxResolution
+): unknown[] {
+  for (const format of formats) {
+    const value =
+      typeof format === 'object' && format !== null && isVideoFormat(format)
+        ? (format as { maxResolution?: unknown }).maxResolution
+        : undefined;
+    if (
+      value !== undefined &&
+      !VIDEO_MAX_RESOLUTIONS.some((resolution) => resolution === value)
+    ) {
+      throw new Error(MAX_RESOLUTION_MESSAGE);
+    }
+  }
+  if (maxResolution === undefined) {
+    return formats;
+  }
+  if (!formats.some(isVideoFormat)) {
+    throw new Error(
+      '--max-resolution applies only to the video format. Add video to --format.'
+    );
+  }
+  return formats.map((format) => {
+    if (!isVideoFormat(format)) return format;
+    return typeof format === 'object'
+      ? { ...format, maxResolution }
+      : { type: 'video', maxResolution };
+  });
+}
 
 /**
  * Map from lowercase to correct camelCase format
@@ -159,6 +230,7 @@ export function parseScrapeOptions(options: any): ScrapeOptions {
     timing: options.timing,
     maxAge: options.maxAge,
     maxPages: options.maxPages,
+    maxResolution: options.maxResolution,
     location,
     query: options.query,
     profile,

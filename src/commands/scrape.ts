@@ -20,6 +20,7 @@ import { executeMap } from './map';
 import { getStatus } from './status';
 import { requireAlexandriaKey } from './alexandria';
 import { withoutToolPrice } from '../utils/alexandria-prices';
+import { withMaxResolution } from '../utils/options';
 
 /**
  * Output timing information if requested
@@ -148,6 +149,10 @@ export async function executeScrape(
   const requestStartTime = Date.now();
 
   try {
+    scrapeParams.formats = withMaxResolution(
+      resolvedFormats,
+      options.maxResolution
+    );
     if (options.toolDetail !== undefined)
       scrapeParams.toolDetail = options.toolDetail;
     if (options.domainTools) {

@@ -128,6 +128,14 @@ firecrawl scrape "https://example.com/report.pdf" --max-pages 5 --json -o .firec
 
 The cap applies to each PDF, not the whole command or total credits. Extra formats and options can add charges. The CLI does not quote page counts or costs before execution. Use JSON output to inspect the returned `metadata.numPages` (parsed), `metadata.totalPages` (document total), and `metadata.creditsUsed` when present; a smaller parsed count means the result is partial.
 
+## Video
+
+`--format video` returns a link to the page's video. Add `--max-resolution` (`144p`, `240p`, `360p`, `480p`, `720p`, `1080p`, `1440p` or `2160p`) to cap its resolution; without it the best quality is returned:
+
+```bash
+firecrawl scrape "https://example.com/watch" --format video --max-resolution 480p --json -o .firecrawl/video.json
+```
+
 ## Tips
 
 - **Prefer plain scrape over `--query`.** Scrape to a file, then use `grep`, `head`, or read the markdown directly — you can search and reason over the full content yourself. Use `--query` only when you want a single targeted answer without saving the page (costs 5 extra credits).
