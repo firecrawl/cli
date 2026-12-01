@@ -38,7 +38,7 @@ Follow this escalation pattern:
 | Find research papers        | `research`            | Biomedical/clinical/scientific literature — use the paper index |
 | Answer a coding question    | `developer`           | Issues, merged PRs, READMEs, and docs — not a general web page  |
 | Find US law or regulation   | `gov`                 | US statutes, regulations, codes, and court opinions             |
-| Find a store's promo codes  | `scrape`              | `firecrawl/coupon-waterfall` asks many coupon sites at once     |
+| Find a store's promo codes  | `scrape`              | `firecrawl/coupon-waterfall`, see firecrawl-alexandria          |
 | Get a page's content        | `scrape`              | Have a URL, page is static or JS-rendered                       |
 | Scrape a list of known URLs | `batch-scrape`        | Many URLs, non-markdown formats, JSON extraction, or a webhook  |
 | Find URLs within a site     | `map`                 | Need to locate a specific subpage                               |
@@ -79,6 +79,7 @@ A client context/output error does not prove the provider failed. Keep the reque
 - **Searching the web or finding sources first** -> [firecrawl-search](../firecrawl-search/SKILL.md)
 - **Finding research papers (biomedical, clinical, or scientific literature; PubMed, bioRxiv, medRxiv, arXiv)** -> [firecrawl-research-index](../firecrawl-research-index/SKILL.md). Use the paper index instead of scraping PubMed or Google Scholar by hand; `search --categories research` is a website filter, not the paper index.
 - **Answering a library, API, error, or known-bug question from issues, merged PRs, READMEs, or docs** -> [firecrawl-developer-index](../firecrawl-developer-index/SKILL.md)
+- **A store's coupon, promo or discount codes, or its current deals** -> [firecrawl-alexandria](../firecrawl-alexandria/SKILL.md)
 - **Scraping a known URL** -> [firecrawl-scrape](../firecrawl-scrape/SKILL.md)
 - **Scraping a list of known URLs as one job (batch scrape) or extracting JSON with a schema** -> [firecrawl-scrape](../firecrawl-scrape/SKILL.md)
 - **Finding URLs on a known site** -> [firecrawl-map](../firecrawl-map/SKILL.md)
