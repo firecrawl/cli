@@ -2,4 +2,6 @@ allowBuilds:
   esbuild: false
 minimumReleaseAge: 4320 # 3 days
 minimumReleaseAgeExclude:
+  # GHSA-ghv9-86vm-4v8m: fix published 2026-11-28.
+  - "cross-spawn@7.1.0"
   - firecrawl
