@@ -2,6 +2,8 @@
  * Types for batch-scrape command
  */
 
+import type { VideoMaxResolution } from './scrape';
+
 export interface BatchScrapeCommandOptions {
   /** API key for Firecrawl */
   apiKey?: string;
@@ -35,6 +37,8 @@ export interface BatchScrapeCommandOptions {
   waitFor?: number;
   /** Maximum age of cached content (ms) */
   maxAge?: number;
+  /** Highest resolution for the video format */
+  maxResolution?: VideoMaxResolution;
   /** JSON schema for the json format */
   schema?: Record<string, unknown>;
   /** Extraction prompt for the json format */

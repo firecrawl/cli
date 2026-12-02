@@ -7,7 +7,9 @@ import {
   parseCrawlDelay,
   parseFormats,
   parseMaxPages,
+  parseMaxResolution,
   parseScrapeOptions,
+  withMaxResolution,
 } from '../../utils/options';
 
 describe('Option Parsing Utilities', () => {
@@ -491,4 +493,60 @@ describe('crawl delay option', () => {
       );
     }
   );
+});
+
+describe('video max resolution option', () => {
+  const MESSAGE =
+    'maxResolution must be one of 144p, 240p, 360p, 480p, 720p, 1080p, 1440p, 2160p.';
+
+  it.each(['144p', '480p', '2160p', ' 720P '])('accepts %j', (value) => {
+    expect(parseMaxResolution(value)).toBe(value.trim().toLowerCase());
+  });
+
+  it.each(['500p', '480', '4k', ''])(
+    'rejects %j with the API message',
+    (value) => {
+      expect(() => parseMaxResolution(value)).toThrow(MESSAGE);
+    }
+  );
+
+  it('parses audio and video as formats', () => {
+    expect(parseFormats('video,audio')).toEqual(['video', 'audio']);
+  });
+
+  it('applies the cap to the video format only', () => {
+    expect(withMaxResolution(['markdown', 'video'], '480p')).toEqual([
+      'markdown',
+      { type: 'video', maxResolution: '480p' },
+    ]);
+    expect(withMaxResolution([{ type: 'video' }], '720p')).toEqual([
+      { type: 'video', maxResolution: '720p' },
+    ]);
+  });
+
+  it('leaves formats unchanged without a cap', () => {
+    expect(withMaxResolution(['video'])).toEqual(['video']);
+  });
+
+  it('refuses a cap without the video format', () => {
+    expect(() => withMaxResolution(['markdown'], '480p')).toThrow(
+      '--max-resolution applies only to the video format'
+    );
+  });
+
+  it('refuses an object form outside the presets', () => {
+    expect(() =>
+      withMaxResolution([{ type: 'video', maxResolution: '500p' }])
+    ).toThrow(MESSAGE);
+  });
+
+  it('carries the cap through parseScrapeOptions', () => {
+    expect(
+      parseScrapeOptions({
+        url: 'https://example.com/watch',
+        format: 'video',
+        maxResolution: parseMaxResolution('360p'),
+      })
+    ).toMatchObject({ formats: ['video'], maxResolution: '360p' });
+  });
 });

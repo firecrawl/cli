@@ -8,7 +8,7 @@ import type {
   BatchScrapeResult,
 } from '../types/batch-scrape';
 import { getClient } from '../utils/client';
-import { parseFormats } from '../utils/options';
+import { parseFormats, withMaxResolution } from '../utils/options';
 import { writeOutput } from '../utils/output';
 import { createProgressLine } from '../utils/spinner';
 import { normalizeUrl } from '../utils/url';
@@ -85,6 +85,12 @@ export function buildBatchScrapeOptions(
     } else {
       scrapeOptions.formats = formats;
     }
+  }
+  if (Array.isArray(scrapeOptions.formats) || options.maxResolution) {
+    scrapeOptions.formats = withMaxResolution(
+      Array.isArray(scrapeOptions.formats) ? scrapeOptions.formats : [],
+      options.maxResolution
+    );
   }
 
   if (options.onlyMainContent !== undefined) {
