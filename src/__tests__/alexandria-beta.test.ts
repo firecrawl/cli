@@ -440,12 +440,12 @@ it('refuses execution through list and propagates discovery access errors', asyn
   expect(requests).toHaveLength(1);
 });
 
-it('documents the default discovery flow and adds alexandria to explicit sources', async () => {
+it('documents cloud discovery and forwards explicit sources', async () => {
   const help = await cli(['--help']);
   expect(help.stdout).toContain('find-tools');
   const searchHelp = await cli(['search', '--help']);
   expect(searchHelp.stdout.replace(/\s+/g, ' ')).toContain(
-    'with an API key, alexandria is always added'
+    'on Firecrawl Cloud with an API key, alexandria is added by default'
   );
   expect(searchHelp.stdout).toContain('--no-domain-tools');
   const scrapeHelp = await cli(['scrape', '--help']);
@@ -467,7 +467,8 @@ it('documents the default discovery flow and adds alexandria to explicit sources
     'search',
     'pizza hut',
     '--sources',
-    'web',
+    'web,alexandria',
+    '--domain-tools',
     '--json',
   ]);
   expect(result.code).toBe(0);
@@ -482,8 +483,43 @@ it('documents the default discovery flow and adds alexandria to explicit sources
   expect(keyless.code).toBe(0);
   expect(requests[1].body).toMatchObject({
     sources: [{ type: 'news' }],
-    domainTools: false,
   });
+  expect(requests[1].body).not.toHaveProperty('domainTools');
+  expect(requests[1].body).not.toHaveProperty('toolDetail');
+});
+
+it('sends only core search fields from the CLI to a self-hosted URL', async () => {
+  response = { success: true, data: { web: [] } };
+  const result = await cli([
+    '--api-url',
+    baseUrl,
+    'search',
+    'pizza hut',
+    '--json',
+  ]);
+
+  expect(result.code).toBe(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].url).toBe('/v2/search');
+  expect(requests[0].body).toMatchObject({
+    query: 'pizza hut',
+    limit: 5,
+    integration: 'cli',
+    sources: [{ type: 'web' }],
+    ignoreInvalidURLs: false,
+  });
+  expect(requests[0].body).not.toHaveProperty('toolDetail');
+  expect(requests[0].body).not.toHaveProperty('domainTools');
+  expect(Object.keys(requests[0].body).sort()).toEqual(
+    [
+      'query',
+      'limit',
+      'integration',
+      'sources',
+      'ignoreInvalidURLs',
+      'origin',
+    ].sort()
+  );
 });
 
 it('preserves mixed search results, tools and billing metadata', async () => {
@@ -496,7 +532,14 @@ it('preserves mixed search results, tools and billing metadata', async () => {
       tools: [{ provider: 'fred', capability: 'series/observations' }],
     },
   };
-  const result = await cli(['search', 'pizza hut', '--json']);
+  const result = await cli([
+    'search',
+    'pizza hut',
+    '--sources',
+    'web,alexandria',
+    '--domain-tools',
+    '--json',
+  ]);
   expect(result.code).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual(response);
   expect(requests[0]).toMatchObject({
@@ -517,7 +560,13 @@ it('preserves mixed search results, tools and billing metadata', async () => {
 
 it('searches Alexandria semantically with the positional shortcut', async () => {
   response = { success: true, data: { tools: [] } };
-  const result = await cli(['search', 'alexandria', 'hello world', '--json']);
+  const result = await cli([
+    'search',
+    'alexandria',
+    'hello world',
+    '--no-domain-tools',
+    '--json',
+  ]);
   expect(result.code).toBe(0);
   expect(requests).toHaveLength(1);
   expect(requests[0].body).toMatchObject({
@@ -901,7 +950,14 @@ it('keeps URL scrape tool contracts in the output', async () => {
 it('keeps natural query text and disables only domain matching when requested', async () => {
   response = { success: true, data: { web: [], tools: [] } };
   const query = 'homes for sale in Lower Haight under $1 million';
-  const result = await cli(['search', query, '--no-domain-tools', '--json']);
+  const result = await cli([
+    'search',
+    query,
+    '--sources',
+    'web,alexandria',
+    '--no-domain-tools',
+    '--json',
+  ]);
   expect(result.code).toBe(0);
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
@@ -956,7 +1012,12 @@ it('presents tools compactly after web results while JSON preserves full contrac
       perRecord: tool.perRecord,
     },
   ];
-  const compact = await cli(['search', 'GDP growth']);
+  const compact = await cli([
+    'search',
+    'GDP growth',
+    '--tool-detail',
+    'compact',
+  ]);
   expect(compact.stdout).toContain('fred/series/observations');
   expect(compact.stdout).toContain(tool.description);
   expect(compact.stdout).toContain(

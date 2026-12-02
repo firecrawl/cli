@@ -339,10 +339,14 @@ describe('runChecks', () => {
     expect(checkByName(checks, 'API Reachability').status).toBe('warn');
   });
 
-  it('does not warn on the default API URL with a trailing slash', async () => {
+  it.each([
+    'https://api.firecrawl.dev/',
+    'https://API.FIRECRAWL.DEV',
+    'https://api.firecrawl.dev:443',
+  ])('does not warn on an equivalent Cloud API URL %s', async (apiUrl) => {
     initializeConfig({
       apiKey: 'fc-test',
-      apiUrl: 'https://api.firecrawl.dev/',
+      apiUrl,
     });
     stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });
 
