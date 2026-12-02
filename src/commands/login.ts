@@ -4,7 +4,7 @@
  */
 
 import { saveCredentials, getConfigDirectoryPath } from '../utils/credentials';
-import { updateConfig, getApiKey } from '../utils/config';
+import { updateConfig, getApiKey, isCustomApiUrl } from '../utils/config';
 import {
   browserLogin,
   manualLogin,
@@ -30,7 +30,7 @@ export async function handleLoginCommand(
 ): Promise<void> {
   const apiUrl = options.apiUrl?.replace(/\/$/, '') || DEFAULT_API_URL;
   const webUrl = options.webUrl?.replace(/\/$/, '') || WEB_URL;
-  const isCustomUrl = apiUrl !== DEFAULT_API_URL;
+  const isCustomUrl = isCustomApiUrl(apiUrl);
 
   // If already authenticated, let them know
   if (isAuthenticated() && !options.apiKey && !options.method && !isCustomUrl) {

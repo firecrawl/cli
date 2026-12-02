@@ -470,7 +470,7 @@ firecrawl search "AI data tools"
 | Option                       | Description                                                                                                                                                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--limit <n>`                | Maximum results (default: 5, max: 100)                                                                                                                                                                            |
-| `--sources <sources>`        | Comma-separated: `web`, `images`, `news`, `alexandria` (default: web). Cloud adds `alexandria` for API keys; custom URLs use requested sources. `--no-domain-tools` disables matching                             |
+| `--sources <sources>`        | Comma-separated: `web`, `images`, `news`, `alexandria` (default: web). Cloud adds `alexandria` with an API key. Custom URLs use requested sources.                                                                |
 | `--categories <categories>`  | Comma-separated: `research` (research-affiliated websites -- for papers use [`research search-papers`](#research---search-research-papers)), `pdf`, `developer`, `gov` (cannot be combined with other categories) |
 | `--tbs <value>`              | Time filter: `qdr:h` (hour), `qdr:d` (day), `qdr:w` (week), `qdr:m` (month), `qdr:y` (year)                                                                                                                       |
 | `--location <location>`      | Geo-targeting (e.g., "Germany", "San Francisco,California,United States")                                                                                                                                         |
@@ -485,6 +485,8 @@ firecrawl search "AI data tools"
 | `--full-page`                | Keep the whole page when scraping, including navs and footers                                                                                                                                                     |
 | `-o, --output <path>`        | Save to file                                                                                                                                                                                                      |
 | `--json`                     | Output as compact JSON                                                                                                                                                                                            |
+
+`--no-domain-tools` disables domain matching. Source selection still controls semantic tools.
 
 #### Examples
 

@@ -9,7 +9,12 @@ import {
   saveCredentials,
   getConfigDirectoryPath,
 } from './credentials';
-import { updateConfig, getApiKey, LOGIN_GUIDANCE } from './config';
+import {
+  updateConfig,
+  getApiKey,
+  isCustomApiUrl,
+  LOGIN_GUIDANCE,
+} from './config';
 import { promptInput } from './prompt';
 import { bold, dim, orange, reset } from './terminal';
 
@@ -649,11 +654,9 @@ async function browserLogin(
 async function manualLogin(
   apiUrl: string = DEFAULT_API_URL
 ): Promise<{ apiKey: string; apiUrl: string }> {
-  const isCustomUrl = apiUrl !== DEFAULT_API_URL;
-
   console.log('');
 
-  if (isCustomUrl) {
+  if (isCustomApiUrl(apiUrl)) {
     const apiKey = await promptInput(
       'Enter your API key (press Enter to skip): ',
       'No input to configure this API URL. Pass --api-key or set FIRECRAWL_API_KEY.'
@@ -724,7 +727,6 @@ async function interactiveLogin(
   apiUrl?: string
 ): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
   const effectiveApiUrl = apiUrl || DEFAULT_API_URL;
-  const isCustomUrl = effectiveApiUrl !== DEFAULT_API_URL;
 
   // First check if env var is set
   const envResult = envVarLogin();
@@ -737,7 +739,7 @@ async function interactiveLogin(
   printBanner();
 
   // For custom URLs (local development), skip browser auth option
-  if (isCustomUrl) {
+  if (isCustomApiUrl(effectiveApiUrl)) {
     console.log(`Configuring CLI for custom API: ${effectiveApiUrl}\n`);
     return manualLogin(effectiveApiUrl);
   }

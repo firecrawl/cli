@@ -12,7 +12,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import packageJson from '../../package.json';
-import { getConfig, LOGIN_GUIDANCE } from '../utils/config';
+import { getConfig, isCustomApiUrl, LOGIN_GUIDANCE } from '../utils/config';
 import { isJobId } from '../utils/job';
 import { detectAgents, type AgentDetection } from '../utils/agents';
 import { compareVersions, getLatestVersion } from '../utils/npm-registry';
@@ -588,7 +588,7 @@ export async function runChecks(options: DoctorOptions = {}): Promise<{
   const config = getConfig();
   const apiKey = options.apiKey || config.apiKey;
   const apiUrl = options.apiUrl || config.apiUrl || DEFAULT_API_URL;
-  const isCustomUrl = trimApiUrl(apiUrl) !== DEFAULT_API_URL;
+  const isCustomUrl = isCustomApiUrl(apiUrl);
   const authSource: DoctorAuthSource = options.apiKey
     ? 'flag'
     : getAuthSource();
