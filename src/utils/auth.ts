@@ -4,6 +4,7 @@
  */
 
 import * as crypto from 'crypto';
+import * as os from 'os';
 import {
   loadCredentials,
   saveCredentials,
@@ -12,6 +13,22 @@ import {
 import { updateConfig, getApiKey, LOGIN_GUIDANCE } from './config';
 import { promptInput } from './prompt';
 import { bold, dim, orange, reset } from './terminal';
+import { detectAgent } from './agent-origin';
+import {
+  deviceLogin as runDeviceLogin,
+  formatUserCode,
+  isHeadlessEnvironment,
+  parseRetryAfterSeconds,
+  pollDeviceToken,
+  requestDeviceCode,
+  validateAuthUrl,
+  waitForDeviceAuth,
+  DeviceAuthAbortedError,
+  DeviceAuthProtocolError,
+  DeviceFlowUnavailableError,
+  type DeviceCliMetadata,
+  type DeviceLoginOptions,
+} from './device-auth';
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
 // The apex redirects to www, and egress allowlists often permit only www.
@@ -29,32 +46,50 @@ const NO_LOGIN_INPUT_MESSAGE =
   'No input to log in with. Run "firecrawl login --browser", pass --api-key, or set FIRECRAWL_API_KEY.';
 
 /**
+ * Resolve the Firecrawl web origin for login flows.
+ */
+function resolveWebUrl(webUrl?: string): string {
+  const raw =
+    webUrl?.trim() || process.env.FIRECRAWL_WEB_URL?.trim() || WEB_URL;
+  return raw.replace(/\/+$/, '');
+}
+
+/**
  * Open URL in the default browser
  */
 async function openBrowser(url: string): Promise<void> {
-  const { exec } = await import('child_process');
-  const platform = process.platform;
-
-  let command: string;
-  switch (platform) {
-    case 'darwin':
-      command = `open "${url}"`;
-      break;
-    case 'win32':
-      command = `start "" "${url}"`;
-      break;
-    default:
-      command = `xdg-open "${url}"`;
+  const safeUrl = validateAuthUrl(url);
+  if (safeUrl.includes('"')) {
+    throw new Error('Authentication URL contains unsafe characters');
   }
 
+  const { execFile } = await import('child_process');
+  const platform = process.platform;
+
   return new Promise((resolve, reject) => {
-    exec(command, (error: Error | null) => {
+    const callback = (error: Error | null) => {
       if (error) {
         reject(error);
       } else {
         resolve();
       }
-    });
+    };
+
+    switch (platform) {
+      case 'darwin':
+        execFile('open', [safeUrl], callback);
+        break;
+      case 'win32':
+        execFile(
+          process.env.ComSpec || process.env.COMSPEC || 'cmd.exe',
+          ['/d', '/c', 'start', '""', `"${safeUrl}"`],
+          { windowsVerbatimArguments: true },
+          callback
+        );
+        break;
+      default:
+        execFile('xdg-open', [safeUrl], callback);
+    }
   });
 }
 
@@ -593,6 +628,36 @@ function getCliMetadata(): {
 }
 
 /**
+ * Get CLI metadata for RFC 8628 device authorization.
+ * Returns null if telemetry is disabled via FIRECRAWL_NO_TELEMETRY.
+ */
+function getDeviceCliMetadata(): DeviceCliMetadata | null {
+  const base = getCliMetadata();
+  if (!base) {
+    return null;
+  }
+
+  let hostname: string | undefined;
+  try {
+    const raw = os.hostname().trim();
+    if (raw) {
+      hostname = raw.slice(0, 128);
+    }
+  } catch {
+    // Ignore hostname errors on restricted environments.
+  }
+
+  return {
+    cli_version: base.cli_version.slice(0, 64),
+    os_platform: `${process.platform}-${process.arch}`.slice(0, 64),
+    node_version: base.node_version.slice(0, 64),
+    hostname,
+    detected_agents: base.detected_agents.slice(0, 256),
+    source: detectAgent() ? 'coding-agent' : 'cli',
+  };
+}
+
+/**
  * Perform browser-based login using PKCE flow
  *
  * Security: Uses PKCE (Proof Key for Code Exchange) pattern:
@@ -601,8 +666,10 @@ function getCliMetadata(): {
  * - code_verifier is kept secret and only sent via POST when exchanging for token
  */
 async function browserLogin(
-  webUrl: string = WEB_URL
+  webUrl: string = WEB_URL,
+  options: { openBrowser?: boolean } = {}
 ): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
+  const effectiveWebUrl = resolveWebUrl(webUrl);
   const sessionId = generateSessionId();
   const codeVerifier = generateCodeVerifier();
   const codeChallenge = generateCodeChallenge(codeVerifier);
@@ -617,29 +684,65 @@ async function browserLogin(
     const telemetryData = Buffer.from(JSON.stringify(metadata)).toString(
       'base64url'
     );
-    loginUrl = `${webUrl}/cli-auth?code_challenge=${codeChallenge}&t=${telemetryData}#session_id=${sessionId}`;
+    loginUrl = `${effectiveWebUrl}/cli-auth?code_challenge=${codeChallenge}&t=${telemetryData}#session_id=${sessionId}`;
   } else {
     // Telemetry disabled - don't send metadata
-    loginUrl = `${webUrl}/cli-auth?code_challenge=${codeChallenge}#session_id=${sessionId}`;
+    loginUrl = `${effectiveWebUrl}/cli-auth?code_challenge=${codeChallenge}#session_id=${sessionId}`;
   }
 
-  console.log('\nOpening browser for authentication...');
-  console.log(`If the browser doesn't open, visit: ${loginUrl}\n`);
+  if (options.openBrowser === false) {
+    console.log('\nVisit this URL in a browser to authenticate:');
+    console.log(`  ${loginUrl}\n`);
+  } else {
+    console.log('\nOpening browser for authentication...');
+    console.log(`If the browser doesn't open, visit: ${loginUrl}\n`);
 
-  try {
-    await openBrowser(loginUrl);
-  } catch {
-    console.log(
-      'Could not open browser automatically. Please visit the URL above.'
-    );
+    try {
+      await openBrowser(loginUrl);
+    } catch {
+      console.log(
+        'Could not open browser automatically. Please visit the URL above.'
+      );
+    }
   }
 
-  const result = await waitForAuth(sessionId, codeVerifier, webUrl);
+  const result = await waitForAuth(sessionId, codeVerifier, effectiveWebUrl);
   return {
     apiKey: result.apiKey,
     apiUrl: result.apiUrl || DEFAULT_API_URL,
     teamName: result.teamName,
   };
+}
+
+/**
+ * Perform RFC 8628 device authorization login with CLI metadata and optional
+ * fallback to the browser login flow when the server returns 503 or 404.
+ */
+async function deviceLogin(
+  webUrl: string = WEB_URL,
+  options: DeviceLoginOptions = {}
+): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
+  const effectiveWebUrl = resolveWebUrl(webUrl);
+  const headless = isHeadlessEnvironment({
+    platform: options.platform,
+    env: options.env,
+    noBrowser: options.noBrowser,
+  });
+
+  return runDeviceLogin(effectiveWebUrl, {
+    ...options,
+    metadata:
+      options.metadata !== undefined
+        ? options.metadata
+        : getDeviceCliMetadata(),
+    openBrowser: options.openBrowser ?? openBrowser,
+    onFallbackToBrowser:
+      options.onFallbackToBrowser ??
+      ((targetWebUrl) =>
+        browserLogin(targetWebUrl, {
+          openBrowser: !options.noBrowser && !headless,
+        })),
+  });
 }
 
 /**
@@ -721,9 +824,11 @@ function printBanner(): void {
  */
 async function interactiveLogin(
   webUrl?: string,
-  apiUrl?: string
+  apiUrl?: string,
+  options: { noBrowser?: boolean } = {}
 ): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
   const effectiveApiUrl = apiUrl || DEFAULT_API_URL;
+  const effectiveWebUrl = resolveWebUrl(webUrl);
   const isCustomUrl = effectiveApiUrl !== DEFAULT_API_URL;
 
   // First check if env var is set
@@ -742,12 +847,20 @@ async function interactiveLogin(
     return manualLogin(effectiveApiUrl);
   }
 
+  const headless = isHeadlessEnvironment({ noBrowser: options.noBrowser });
+
   console.log(
     'Welcome! To get started, authenticate with your Firecrawl account.\n'
   );
-  console.log(
-    `  ${bold}1.${reset} Login with browser ${dim}(recommended)${reset}`
-  );
+  if (headless) {
+    console.log(
+      `  ${bold}1.${reset} Login with device code ${dim}(recommended)${reset}`
+    );
+  } else {
+    console.log(
+      `  ${bold}1.${reset} Login with browser ${dim}(recommended)${reset}`
+    );
+  }
   console.log(`  ${bold}2.${reset} Enter API key manually`);
   console.log('');
   printEnvHint();
@@ -758,11 +871,20 @@ async function interactiveLogin(
     NO_LOGIN_INPUT_MESSAGE
   );
 
-  if (choice === '2' || choice.toLowerCase() === 'manual') {
+  const normalizedChoice = choice.trim().toLowerCase();
+  if (normalizedChoice === '2' || normalizedChoice === 'manual') {
     return manualLogin(effectiveApiUrl);
-  } else {
-    return browserLogin(webUrl);
   }
+  if (normalizedChoice === 'browser') {
+    return browserLogin(effectiveWebUrl, { openBrowser: !options.noBrowser });
+  }
+  if (normalizedChoice === 'device' || headless) {
+    return deviceLogin(effectiveWebUrl, {
+      noBrowser: options.noBrowser || headless,
+      fallbackToBrowser: true,
+    });
+  }
+  return browserLogin(effectiveWebUrl);
 }
 
 /**
@@ -842,6 +964,10 @@ export async function ensureAuthenticated(): Promise<string> {
 
     return result.apiKey;
   } catch (error) {
+    if (error instanceof DeviceAuthAbortedError) {
+      console.error(`\n${error.message}`);
+      process.exit(error.interruptedBySigint ? 130 : 1);
+    }
     console.error(
       '\nAuthentication failed:',
       error instanceof Error ? error.message : 'Unknown error'
@@ -853,9 +979,29 @@ export async function ensureAuthenticated(): Promise<string> {
 /**
  * Export for direct login command usage
  */
-export { browserLogin, manualLogin, interactiveLogin };
+export {
+  browserLogin,
+  deviceLogin,
+  manualLogin,
+  interactiveLogin,
+  resolveWebUrl,
+  formatUserCode,
+  isHeadlessEnvironment,
+  DeviceAuthAbortedError,
+  DeviceAuthProtocolError,
+  DeviceFlowUnavailableError,
+};
 
 /**
  * Exported for tests that cover the pending, unreachable and refused cases
  */
-export { pollAuthStatus, waitForAuth, WEB_URL };
+export {
+  pollAuthStatus,
+  waitForAuth,
+  pollDeviceToken,
+  requestDeviceCode,
+  waitForDeviceAuth,
+  parseRetryAfterSeconds,
+  getDeviceCliMetadata,
+  WEB_URL,
+};

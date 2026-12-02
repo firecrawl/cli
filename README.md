@@ -1113,8 +1113,10 @@ Shows authentication status and stored credentials location.
 ### `login` / `logout`
 
 ```bash
-# Login
+# Login (uses browser on desktop, device code automatically over SSH or headless)
 firecrawl login
+firecrawl login --device
+firecrawl login --method device --no-browser
 firecrawl login --method browser
 firecrawl login --method manual
 firecrawl login --api-key fc-xxx

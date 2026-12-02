@@ -249,6 +249,22 @@ describe('CLI argv parsing', () => {
   );
 
   testWithBuiltCli(
+    'exposes device login flags in login and config help',
+    () => {
+      for (const cmd of ['login', 'config']) {
+        const result = spawnSync(process.execPath, [cliPath, cmd, '--help'], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain('--device');
+        expect(result.stdout).toContain('--no-browser');
+        expect(result.stdout).toContain('--method');
+      }
+    }
+  );
+
+  testWithBuiltCli(
     'parses subcommands when a wrapper leaves the entry script path in argv',
     () => {
       const script = `

@@ -2754,19 +2754,27 @@ program
   .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
   .option(
     '--web-url <url>',
-    'Web URL for browser login (default: https://www.firecrawl.dev)'
+    'Web URL for login (default: https://www.firecrawl.dev)'
   )
   .option(
     '-m, --method <method>',
-    'Login method: "browser" or "manual" (default: interactive prompt)'
+    'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
   )
   .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
+  .option(
+    '--device',
+    'Login via RFC 8628 device code (shortcut for --method device)'
+  )
+  .option('--no-browser', 'Do not open a local browser automatically')
   .action(async (options) => {
     await configure({
       apiKey: options.apiKey,
       apiUrl: options.apiUrl,
       webUrl: options.webUrl,
-      method: options.browser ? 'browser' : options.method,
+      method: options.method,
+      browser: options.browser,
+      device: options.device,
+      noBrowser: options.browser === false,
     });
   });
 
@@ -2787,20 +2795,28 @@ program
   .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
   .option(
     '--web-url <url>',
-    'Web URL for browser login (default: https://www.firecrawl.dev)'
+    'Web URL for login (default: https://www.firecrawl.dev)'
   )
   .option(
     '-m, --method <method>',
-    'Login method: "browser" or "manual" (default: interactive prompt)'
+    'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
   )
   .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
+  .option(
+    '--device',
+    'Login via RFC 8628 device code (shortcut for --method device)'
+  )
+  .option('--no-browser', 'Do not open a local browser automatically')
   .action(async (options) => {
     const globalOptions = program.opts();
     await handleLoginCommand({
       apiKey: options.apiKey ?? globalOptions.apiKey,
       apiUrl: options.apiUrl ?? globalOptions.apiUrl,
       webUrl: options.webUrl,
-      method: options.browser ? 'browser' : options.method,
+      method: options.method,
+      browser: options.browser,
+      device: options.device,
+      noBrowser: options.browser === false,
     });
   });
 

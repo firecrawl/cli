@@ -11,7 +11,10 @@ export interface ConfigureOptions {
   apiKey?: string;
   apiUrl?: string;
   webUrl?: string;
-  method?: 'browser' | 'manual';
+  method?: 'browser' | 'device' | 'manual' | string;
+  device?: boolean;
+  browser?: boolean;
+  noBrowser?: boolean;
 }
 
 /**
@@ -19,7 +22,13 @@ export interface ConfigureOptions {
  */
 export async function configure(options: ConfigureOptions = {}): Promise<void> {
   // If not authenticated, trigger the login flow
-  if (!isAuthenticated() || options.apiKey || options.method) {
+  if (
+    !isAuthenticated() ||
+    options.apiKey ||
+    options.method ||
+    options.device ||
+    options.browser === true
+  ) {
     // Import handleLoginCommand to avoid circular dependency
     const { handleLoginCommand } = await import('./login');
     await handleLoginCommand({
@@ -27,6 +36,9 @@ export async function configure(options: ConfigureOptions = {}): Promise<void> {
       apiUrl: options.apiUrl,
       webUrl: options.webUrl,
       method: options.method,
+      device: options.device,
+      browser: options.browser,
+      noBrowser: options.noBrowser,
     });
     return;
   }
