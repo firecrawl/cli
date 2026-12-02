@@ -321,16 +321,97 @@ describe('executeSearch', () => {
           apiUrl: 'https://firecrawl.internal',
         });
         expect(result.success).toBe(true);
-        expect(mockHttpPost).toHaveBeenCalledWith(
-          '/v2/search',
-          expect.objectContaining({
-            sources: [{ type: 'news' }],
-            domainTools: false,
-          })
-        );
+        expect(mockHttpPost).toHaveBeenCalledWith('/v2/search', {
+          query: 'records',
+          limit: 5,
+          integration: 'cli',
+          sources: [{ type: 'news' }],
+        });
       } finally {
         if (savedKey !== undefined) process.env.FIRECRAWL_API_KEY = savedKey;
       }
+    });
+
+    it.each([
+      ['explicit', 'http://localhost:3002'],
+      ['configured', undefined],
+    ])(
+      'omits cloud discovery defaults on a keyed %s self-hosted URL',
+      async (_kind, apiUrl) => {
+        initializeConfig({
+          apiKey: 'local-key',
+          apiUrl: apiUrl
+            ? 'https://api.firecrawl.dev'
+            : 'http://localhost:3002',
+        });
+        mockHttpPost.mockResolvedValue(mockSearchResponse({ web: [] }));
+
+        const result = await executeSearch({
+          query: 'records',
+          apiKey: 'local-key',
+          apiUrl,
+        });
+
+        expect(result.success).toBe(true);
+        expect(mockHttpPost).toHaveBeenCalledWith('/v2/search', {
+          query: 'records',
+          limit: 5,
+          integration: 'cli',
+          sources: [{ type: 'web' }],
+        });
+      }
+    );
+
+    it.each([
+      'https://api.firecrawl.dev/',
+      'https://API.FIRECRAWL.DEV',
+      'https://api.firecrawl.dev:443',
+    ])('keeps cloud discovery for equivalent URL %s', async (apiUrl) => {
+      initializeConfig({ apiKey: 'cloud-key', apiUrl });
+      mockHttpPost.mockResolvedValue(mockSearchResponse({ web: [] }));
+
+      const result = await executeSearch({
+        query: 'records',
+        apiKey: 'cloud-key',
+        apiUrl,
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockHttpPost).toHaveBeenCalledWith(
+        '/v2/search',
+        expect.objectContaining({
+          toolDetail: 'compact',
+          sources: [{ type: 'web' }, { type: 'alexandria' }],
+          domainTools: true,
+        })
+      );
+    });
+
+    it('keeps explicitly requested discovery fields on a custom API URL', async () => {
+      initializeConfig({
+        apiKey: 'local-key',
+        apiUrl: 'http://localhost:3002',
+      });
+      mockHttpPost.mockResolvedValue(mockSearchResponse({ tools: [] }));
+
+      const result = await executeSearch({
+        query: 'records',
+        apiKey: 'local-key',
+        apiUrl: 'http://localhost:3002',
+        sources: ['web', 'alexandria'],
+        toolDetail: 'summary',
+        domainTools: false,
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockHttpPost).toHaveBeenCalledWith('/v2/search', {
+        query: 'records',
+        limit: 5,
+        integration: 'cli',
+        sources: [{ type: 'web' }, { type: 'alexandria' }],
+        toolDetail: 'summary',
+        domainTools: false,
+      });
     });
 
     it('retries on the requested sources when added discovery is refused', async () => {
