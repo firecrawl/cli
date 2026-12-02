@@ -51,7 +51,7 @@ const NO_LOGIN_INPUT_MESSAGE =
 function resolveWebUrl(webUrl?: string): string {
   const raw =
     webUrl?.trim() || process.env.FIRECRAWL_WEB_URL?.trim() || WEB_URL;
-  return raw.replace(/\/+$/, '');
+  return validateAuthUrl(raw).replace(/\/+$/, '');
 }
 
 /**
@@ -666,7 +666,7 @@ function getDeviceCliMetadata(): DeviceCliMetadata | null {
  * - code_verifier is kept secret and only sent via POST when exchanging for token
  */
 async function browserLogin(
-  webUrl: string = WEB_URL,
+  webUrl?: string,
   options: { openBrowser?: boolean } = {}
 ): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
   const effectiveWebUrl = resolveWebUrl(webUrl);
@@ -719,7 +719,7 @@ async function browserLogin(
  * fallback to the browser login flow when the server returns 503 or 404.
  */
 async function deviceLogin(
-  webUrl: string = WEB_URL,
+  webUrl?: string,
   options: DeviceLoginOptions = {}
 ): Promise<{ apiKey: string; apiUrl: string; teamName?: string }> {
   const effectiveWebUrl = resolveWebUrl(webUrl);
@@ -904,7 +904,7 @@ function printTelemetryNotice(): void {
     console.log(`${dim}Telemetry disabled${reset}\n`);
   } else {
     console.log(
-      `${dim}Anonymous telemetry (OS, CLI version, dev tools) collected to improve the CLI.${reset}`
+      `${dim}Anonymous telemetry (OS, CLI version, dev tools, and device hostname during device login) collected to improve the CLI.${reset}`
     );
     console.log(`${dim}Disable with FIRECRAWL_NO_TELEMETRY=1${reset}\n`);
   }

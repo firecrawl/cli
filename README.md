@@ -1129,6 +1129,8 @@ firecrawl login --api-url http://localhost:3002 --api-key fc-xxx
 firecrawl logout
 ```
 
+During device login, the CLI sends basic environment metadata (OS, CLI version, Node version, detected dev tools, and machine hostname as a device label) so you can identify the device on the approval screen. Set `FIRECRAWL_NO_TELEMETRY=1` to omit this metadata.
+
 ---
 
 ## Global Options

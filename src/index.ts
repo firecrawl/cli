@@ -2744,39 +2744,76 @@ program.addCommand(createSqlCommand(), { hidden: true });
 experimental.addCommand(createSqlCommand(), { hidden: true });
 program.addCommand(experimental);
 
-program
-  .command('config')
-  .description('Configure Firecrawl (login if not authenticated)')
-  .option(
-    '-k, --api-key <key>',
-    'Provide API key directly (skips interactive flow)'
-  )
-  .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
-  .option(
-    '--web-url <url>',
-    'Web URL for login (default: https://www.firecrawl.dev)'
-  )
-  .option(
-    '-m, --method <method>',
-    'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
-  )
-  .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
-  .option(
-    '--device',
-    'Login via RFC 8628 device code (shortcut for --method device)'
-  )
-  .option('--no-browser', 'Do not open a local browser automatically')
-  .action(async (options) => {
-    await configure({
-      apiKey: options.apiKey,
-      apiUrl: options.apiUrl,
-      webUrl: options.webUrl,
-      method: options.method,
-      browser: options.browser,
-      device: options.device,
-      noBrowser: options.browser === false,
+function registerLoginOptions(
+  cmd: Command,
+  handler: (options: {
+    apiKey?: string;
+    apiUrl?: string;
+    webUrl?: string;
+    method?: string;
+    browser?: boolean;
+    device?: boolean;
+    noBrowser?: boolean;
+  }) => Promise<void>
+): Command {
+  let sawBrowser = false;
+  let sawNoBrowser = false;
+
+  return cmd
+    .option(
+      '-k, --api-key <key>',
+      'Provide API key directly (skips interactive flow)'
+    )
+    .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
+    .option(
+      '--web-url <url>',
+      'Web URL for login (default: https://www.firecrawl.dev)'
+    )
+    .option(
+      '-m, --method <method>',
+      'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
+    )
+    .option(
+      '-b, --browser',
+      'Login via browser (shortcut for --method browser)'
+    )
+    .option(
+      '--device',
+      'Login via RFC 8628 device code (shortcut for --method device)'
+    )
+    .option('--no-browser', 'Do not open a local browser automatically')
+    .on('option:browser', () => {
+      sawBrowser = true;
+    })
+    .on('option:no-browser', () => {
+      sawNoBrowser = true;
+    })
+    .action(async (options) => {
+      const explicitBrowser = sawBrowser || options.browser === true;
+      const explicitNoBrowser = sawNoBrowser || options.browser === false;
+      sawBrowser = false;
+      sawNoBrowser = false;
+
+      await handler({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        webUrl: options.webUrl,
+        method: options.method,
+        browser: explicitBrowser ? true : undefined,
+        device: options.device,
+        noBrowser: explicitNoBrowser ? true : undefined,
+      });
     });
-  });
+}
+
+registerLoginOptions(
+  program
+    .command('config')
+    .description('Configure Firecrawl (login if not authenticated)'),
+  async (options) => {
+    await configure(options);
+  }
+);
 
 program
   .command('view-config')
@@ -2785,40 +2822,17 @@ program
     await viewConfig();
   });
 
-program
-  .command('login')
-  .description('Login to Firecrawl (alias for config)')
-  .option(
-    '-k, --api-key <key>',
-    'Provide API key directly (skips interactive flow)'
-  )
-  .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
-  .option(
-    '--web-url <url>',
-    'Web URL for login (default: https://www.firecrawl.dev)'
-  )
-  .option(
-    '-m, --method <method>',
-    'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
-  )
-  .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
-  .option(
-    '--device',
-    'Login via RFC 8628 device code (shortcut for --method device)'
-  )
-  .option('--no-browser', 'Do not open a local browser automatically')
-  .action(async (options) => {
+registerLoginOptions(
+  program.command('login').description('Login to Firecrawl (alias for config)'),
+  async (options) => {
     const globalOptions = program.opts();
     await handleLoginCommand({
+      ...options,
       apiKey: options.apiKey ?? globalOptions.apiKey,
       apiUrl: options.apiUrl ?? globalOptions.apiUrl,
-      webUrl: options.webUrl,
-      method: options.method,
-      browser: options.browser,
-      device: options.device,
-      noBrowser: options.browser === false,
     });
-  });
+  }
+);
 
 program
   .command('logout')

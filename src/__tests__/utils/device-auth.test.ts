@@ -369,6 +369,7 @@ describe('pollDeviceToken', () => {
       [400, { error: 'invalid_request' }, 'protocol_error'],
       [400, { error: 'unsupported_grant_type' }, 'protocol_error'],
       [503, { error: 'temporarily_unavailable' }, 'unavailable'],
+      [503, {}, 'unavailable'],
       [500, { error: 'server_error' }, 'transient_error'],
     ];
 
@@ -376,6 +377,55 @@ describe('pollDeviceToken', () => {
       fetchMock.mockImplementationOnce(jsonResponse(body, { status }));
       const result = await pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE);
       expect(result.status).toBe(expectedStatus);
+    }
+  });
+
+  it('classifies empty or non-JSON 503 token responses as unavailable', async () => {
+    fetchMock.mockImplementationOnce(
+      async () =>
+        new Response('Service Unavailable', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain' },
+        })
+    );
+    const result = await pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE);
+    expect(result).toMatchObject({ status: 'unavailable', httpStatus: 503 });
+  });
+
+  it('enforces timeout and abort cancellation while reading a stalled response body', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalledResponse = () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers(),
+          text: () => new Promise<string>(() => {}),
+          body: { cancel: vi.fn().mockResolvedValue(undefined) },
+        } as unknown as Response);
+
+      fetchMock.mockImplementationOnce(stalledResponse);
+      const timedOutPoll = pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE, {
+        timeoutMs: 1000,
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(timedOutPoll).resolves.toMatchObject({
+        status: 'transient_error',
+        detail: 'Request timed out after 1000ms',
+      });
+
+      const controller = new AbortController();
+      fetchMock.mockImplementationOnce(stalledResponse);
+      const abortedPoll = pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE, {
+        timeoutMs: 10_000,
+        signal: controller.signal,
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort();
+      await expect(abortedPoll).rejects.toBeInstanceOf(DeviceAuthAbortedError);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
@@ -719,28 +769,35 @@ describe('deviceLogin orchestration', () => {
     expect(printed).not.toContain(SECRET_API_KEY);
   });
 
-  it('skips opening browser on headless sessions or when noBrowser is true', async () => {
-    fetchMock
-      .mockImplementationOnce(jsonResponse(makeDeviceCodeResponse()))
-      .mockImplementationOnce(
-        jsonResponse({
-          apiKey: SECRET_API_KEY,
-          apiUrl: 'https://api.firecrawl.dev',
-        })
-      );
+  it('skips opening browser on headless sessions and on desktop when noBrowser is true', async () => {
+    for (const envCase of [
+      { platform: 'linux' as const, env: {}, noBrowser: false },
+      { platform: 'darwin' as const, env: {}, noBrowser: true },
+    ]) {
+      fetchMock.mockReset();
+      fetchMock
+        .mockImplementationOnce(jsonResponse(makeDeviceCodeResponse()))
+        .mockImplementationOnce(
+          jsonResponse({
+            apiKey: SECRET_API_KEY,
+            apiUrl: 'https://api.firecrawl.dev',
+          })
+        );
 
-    const openBrowser = vi.fn().mockResolvedValue(undefined);
+      const openBrowser = vi.fn().mockResolvedValue(undefined);
 
-    const pending = deviceLogin(WEB_HOST, {
-      platform: 'linux',
-      env: {},
-      openBrowser,
-    });
+      const pending = deviceLogin(WEB_HOST, {
+        platform: envCase.platform,
+        env: envCase.env,
+        noBrowser: envCase.noBrowser,
+        openBrowser,
+      });
 
-    await vi.advanceTimersByTimeAsync(5000);
-    await pending;
+      await vi.advanceTimersByTimeAsync(5000);
+      await pending;
 
-    expect(openBrowser).not.toHaveBeenCalled();
+      expect(openBrowser).not.toHaveBeenCalled();
+    }
   });
 
   it('falls back cleanly to browser login on 503 or 404 when fallbackToBrowser is enabled', async () => {

@@ -265,6 +265,32 @@ describe('CLI argv parsing', () => {
   );
 
   testWithBuiltCli(
+    'preserves both --browser and --no-browser regardless of flag order',
+    () => {
+      for (const args of [
+        ['login', '-b', '--no-browser'],
+        ['login', '--no-browser', '-b'],
+      ]) {
+        const script = `
+          require('./dist/commands/login').handleLoginCommand = async (opts) => {
+            console.log(JSON.stringify(opts));
+          };
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const result = spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        const parsed = JSON.parse(result.stdout.trim());
+        expect(parsed.browser).toBe(true);
+        expect(parsed.noBrowser).toBe(true);
+      }
+    }
+  );
+
+  testWithBuiltCli(
     'parses subcommands when a wrapper leaves the entry script path in argv',
     () => {
       const script = `

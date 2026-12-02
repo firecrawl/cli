@@ -95,11 +95,25 @@ export async function handleLoginCommand(
   options: LoginOptions = {}
 ): Promise<void> {
   const apiUrl = options.apiUrl?.replace(/\/+$/, '') || DEFAULT_API_URL;
-  const webUrl = resolveWebUrl(options.webUrl);
   const isCustomUrl = apiUrl !== DEFAULT_API_URL;
-  const hasExplicitMethod = Boolean(
-    options.method || options.device || options.browser === true
-  );
+
+  let resolved: ResolvedLoginMethod;
+  try {
+    resolved = resolveLoginMethod(options);
+    if (options.apiKey && resolved.explicit) {
+      throw new Error(
+        'Cannot combine --api-key with --device, --browser, or --method.'
+      );
+    }
+  } catch (error) {
+    console.error(
+      '\nError:',
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    process.exit(1);
+  }
+
+  const hasExplicitMethod = resolved.explicit;
 
   // If already authenticated, let them know
   if (
@@ -169,7 +183,7 @@ export async function handleLoginCommand(
   }
 
   try {
-    const resolved = resolveLoginMethod(options);
+    const webUrl = resolveWebUrl(options.webUrl);
     let result: { apiKey: string; apiUrl: string; teamName?: string };
 
     if (resolved.method === 'manual') {

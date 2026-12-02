@@ -394,12 +394,21 @@ async function withSigintAbort<T>(
   }
 }
 
-async function fetchWithAbort(
+interface JsonFetchResult {
+  response: Response;
+  parsed: Record<string, unknown> | null;
+}
+
+/**
+ * Fetch and read the response body under one shared timeout and abort controller
+ * so a stalled response body cannot hang past timeoutMs or ignore cancellation.
+ */
+async function fetchJsonWithAbort(
   url: string,
   init: RequestInit,
   timeoutMs: number,
   signal?: AbortSignal
-): Promise<Response> {
+): Promise<JsonFetchResult> {
   if (signal?.aborted) {
     throw new DeviceAuthAbortedError(false);
   }
@@ -418,10 +427,52 @@ async function fetchWithAbort(
   }, timeoutMs);
 
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...init,
       signal: controller.signal,
     });
+    const textPromise = response.text();
+    // Prevent unhandled rejections if the body stream aborts after racing.
+    textPromise.catch(() => {});
+
+    const text = await new Promise<string>((resolve, reject) => {
+      const onBodyAbort = () => {
+        response.body?.cancel().catch(() => {});
+        reject(
+          signal?.aborted
+            ? new DeviceAuthAbortedError(false)
+            : new Error(`Request timed out after ${timeoutMs}ms`)
+        );
+      };
+      if (controller.signal.aborted) {
+        onBodyAbort();
+        return;
+      }
+      controller.signal.addEventListener('abort', onBodyAbort, { once: true });
+      textPromise.then(
+        (value) => {
+          controller.signal.removeEventListener('abort', onBodyAbort);
+          resolve(value);
+        },
+        (err) => {
+          controller.signal.removeEventListener('abort', onBodyAbort);
+          reject(err);
+        }
+      );
+    });
+
+    let parsed: Record<string, unknown> | null = null;
+    if (text.trim()) {
+      try {
+        const value = JSON.parse(text);
+        if (value && typeof value === 'object') {
+          parsed = value as Record<string, unknown>;
+        }
+      } catch {
+        parsed = null;
+      }
+    }
+    return { response, parsed };
   } catch (error) {
     if (signal?.aborted) {
       throw new DeviceAuthAbortedError(false);
@@ -433,21 +484,6 @@ async function fetchWithAbort(
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onExternalAbort);
-  }
-}
-
-async function parseJsonObject(
-  response: Response
-): Promise<Record<string, unknown> | null> {
-  try {
-    const text = await response.text();
-    if (!text.trim()) return null;
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
   }
 }
 
@@ -530,8 +566,9 @@ export async function requestDeviceCode(
   }
 
   let response: Response;
+  let parsed: Record<string, unknown> | null;
   try {
-    response = await fetchWithAbort(
+    ({ response, parsed } = await fetchJsonWithAbort(
       endpoint,
       {
         method: 'POST',
@@ -543,7 +580,7 @@ export async function requestDeviceCode(
       },
       timeoutMs,
       options.signal
-    );
+    ));
   } catch (error) {
     if (error instanceof DeviceAuthAbortedError) {
       throw error;
@@ -552,8 +589,6 @@ export async function requestDeviceCode(
       `Cannot reach ${host} to start device login: ${describeFetchError(error)}. Check your network connection or pass --web-url <url>.`
     );
   }
-
-  const parsed = await parseJsonObject(response);
   const errorCode = sanitizeDisplayText(readOptionalString(parsed, 'error'));
   const errorDescription = sanitizeDisplayText(
     readOptionalString(parsed, 'error_description')
@@ -657,8 +692,9 @@ export async function pollDeviceToken(
   const now = options.now ?? Date.now;
 
   let response: Response;
+  let parsed: Record<string, unknown> | null;
   try {
-    response = await fetchWithAbort(
+    ({ response, parsed } = await fetchJsonWithAbort(
       endpoint,
       {
         method: 'POST',
@@ -674,15 +710,13 @@ export async function pollDeviceToken(
       },
       timeoutMs,
       options.signal
-    );
+    ));
   } catch (error) {
     if (error instanceof DeviceAuthAbortedError) {
       throw error;
     }
     return { status: 'transient_error', detail: describeFetchError(error) };
   }
-
-  const parsed = await parseJsonObject(response);
   const errorCode = sanitizeDisplayText(readOptionalString(parsed, 'error'));
   const errorDescription = sanitizeDisplayText(
     readOptionalString(parsed, 'error_description')
@@ -730,7 +764,7 @@ export async function pollDeviceToken(
     };
   }
 
-  if (response.status === 503 && errorCode === 'temporarily_unavailable') {
+  if (response.status === 503) {
     return {
       status: 'unavailable',
       httpStatus: 503,

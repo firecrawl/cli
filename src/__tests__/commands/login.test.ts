@@ -420,4 +420,82 @@ describe('handleLoginCommand', () => {
       expect.stringContaining('Device login is not available on legacy.example')
     );
   });
+
+  it('rejects invalid web URLs before constructing or printing a login URL', async () => {
+    await expect(
+      handleLoginCommand({
+        method: 'browser',
+        noBrowser: true,
+        webUrl: 'javascript:alert(1)',
+      })
+    ).rejects.toThrow('process.exit(1)');
+
+    const printed = logSpy.mock.calls.flat().map(String).join('\n');
+    expect(printed).not.toContain('javascript:');
+    expect(errorSpy).toHaveBeenCalledWith(
+      '\nError:',
+      expect.stringContaining('Unsupported authentication URL protocol')
+    );
+  });
+
+  it('rejects --api-key when combined with conflicting or invalid login method flags', async () => {
+    await expect(
+      handleLoginCommand({ apiKey: 'fc-direct', method: 'invalid' })
+    ).rejects.toThrow('process.exit(1)');
+    expect(credentials.saveCredentials).not.toHaveBeenCalled();
+
+    await expect(
+      handleLoginCommand({ apiKey: 'fc-direct', device: true })
+    ).rejects.toThrow('process.exit(1)');
+    expect(errorSpy).toHaveBeenCalledWith(
+      '\nError:',
+      expect.stringContaining('Cannot combine --api-key')
+    );
+    expect(credentials.saveCredentials).not.toHaveBeenCalled();
+
+    await expect(
+      handleLoginCommand({ apiKey: 'fc-direct', browser: true })
+    ).rejects.toThrow('process.exit(1)');
+    expect(credentials.saveCredentials).not.toHaveBeenCalled();
+  });
+
+  it('applies FIRECRAWL_WEB_URL when browserLogin or deviceLogin is called without a URL', async () => {
+    vi.useFakeTimers();
+    process.env.FIRECRAWL_WEB_URL = WEB_HOST;
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    fetchMock
+      .mockImplementationOnce(
+        jsonResponse({
+          device_code: SECRET_DEVICE_CODE,
+          user_code: 'WDJBMPFT',
+          verification_uri: `${WEB_HOST}/cli-auth/device`,
+          expires_in: 900,
+          interval: 5,
+        })
+      )
+      .mockImplementationOnce(
+        jsonResponse({
+          apiKey: SECRET_API_KEY,
+          apiUrl: 'https://api.firecrawl.dev',
+        })
+      );
+
+    const deviceRun = auth.deviceLogin(undefined, { noBrowser: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    await deviceRun;
+    expect(fetchMock.mock.calls[0][0]).toBe(`${WEB_HOST}/api/auth/device/code`);
+
+    fetchMock.mockReset();
+    fetchMock.mockImplementationOnce(
+      jsonResponse({
+        status: 'complete',
+        apiKey: SECRET_API_KEY,
+        apiUrl: 'https://api.firecrawl.dev',
+      })
+    );
+    await auth.browserLogin(undefined, { openBrowser: false });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${WEB_HOST}/api/auth/cli/status`);
+  });
 });
