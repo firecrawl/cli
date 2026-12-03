@@ -161,6 +161,10 @@ async function refreshLogin(
 
   const parsed = response.ok ? parseTokenResponse(body, now()) : null;
   if (parsed) {
+    const stored = loadCredentials();
+    if (stored?.oauth?.refreshToken !== login.refreshToken) {
+      return stored?.oauth?.accessToken ?? parsed.accessToken;
+    }
     const next: StoredOAuthLogin = {
       accessToken: parsed.accessToken,
       refreshToken: parsed.refreshToken ?? login.refreshToken,
