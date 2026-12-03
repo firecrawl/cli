@@ -74,6 +74,17 @@ describe('executeAgent start failures', () => {
     expect(isUsingOAuthLogin).toHaveBeenCalledWith('fc-test');
   });
 
+  it('keeps the API error alone for a 503 that is not about the credential', async () => {
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
+    mockClient.startAgent.mockRejectedValue(
+      apiError('Service temporarily unavailable', 503)
+    );
+
+    const result = await executeAgent({ prompt: 'Find the title' });
+
+    expect(result.error).toBe('Service temporarily unavailable');
+  });
+
   it('keeps the API error alone for other statuses', async () => {
     vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
     mockClient.startAgent.mockRejectedValue(
