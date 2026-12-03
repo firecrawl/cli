@@ -39,6 +39,10 @@ vi.mock('../../utils/credentials', () => ({
   saveCredentials: vi.fn((next: StoredCredentials) => {
     store = JSON.parse(JSON.stringify({ ...store, ...next }));
   }),
+  writeCredentials: vi.fn((next: StoredCredentials) => {
+    store = JSON.parse(JSON.stringify(next));
+  }),
+  withCredentialsLock: vi.fn((run: () => Promise<unknown>) => run()),
   deleteCredentials: vi.fn(() => {
     store = null;
   }),

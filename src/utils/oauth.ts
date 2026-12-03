@@ -7,6 +7,8 @@ import type { Firecrawl } from 'firecrawl';
 import {
   loadCredentials,
   saveCredentials,
+  withCredentialsLock,
+  writeCredentials,
   type StoredOAuthLogin,
 } from './credentials';
 import { getConfig, isUsingOAuthLogin, updateConfig } from './config';
@@ -16,6 +18,11 @@ export const OAUTH_SCOPE = 'firecrawl:global offline_access';
 export const REFRESH_SKEW_MS = 60_000;
 export const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
 export const REVOKE_TIMEOUT_MS = 5_000;
+// A refresh holds the lock for at most one token request.
+const REFRESH_LOCK = {
+  staleMs: TOKEN_REQUEST_TIMEOUT_MS + 10_000,
+  waitMs: TOKEN_REQUEST_TIMEOUT_MS + 20_000,
+};
 const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 3600;
 
 export const DEVICE_LOGIN_KEYLESS_NOTICE =
@@ -115,19 +122,25 @@ export function getStoredLogin(): StoredOAuthLogin | null {
   return oauth;
 }
 
-function clearStoredLogin(login: StoredOAuthLogin): void {
-  if (loadCredentials()?.oauth?.refreshToken === login.refreshToken) {
-    saveCredentials({ oauth: undefined });
-  }
-  if (getConfig().oauthLogin) {
-    updateConfig({ apiKey: undefined });
-  }
-}
-
+/**
+ * Refresh the stored login. Runs under the credentials lock, so the login is
+ * read again first: another process may have refreshed it meanwhile.
+ */
 async function refreshLogin(
-  login: StoredOAuthLogin,
+  started: StoredOAuthLogin,
+  rejectedToken: string | undefined,
   now: () => number
 ): Promise<string> {
+  const login = getStoredLogin();
+  if (!login) throw new LoginExpiredError();
+  if (
+    login.accessToken !== rejectedToken &&
+    (login.refreshToken !== started.refreshToken ||
+      login.expiresAt - now() > REFRESH_SKEW_MS)
+  ) {
+    return login.accessToken;
+  }
+
   let response: Response;
   let body: Record<string, unknown> | null;
   try {
@@ -164,12 +177,16 @@ async function refreshLogin(
 
   const code = readString(body, 'error');
   if (code === 'invalid_grant') {
-    // Another process may have rotated the refresh token first.
-    const current = getStoredLogin();
-    if (current && current.refreshToken !== login.refreshToken) {
-      return current.accessToken;
+    const stored = loadCredentials();
+    if (stored?.oauth?.refreshToken === login.refreshToken) {
+      writeCredentials({ ...stored, oauth: undefined });
+    } else if (stored?.oauth?.accessToken) {
+      // A new login, which does not take the lock, replaced it meanwhile.
+      return stored.oauth.accessToken;
     }
-    clearStoredLogin(login);
+    if (getConfig().oauthLogin) {
+      updateConfig({ apiKey: undefined });
+    }
     throw new LoginExpiredError();
   }
 
@@ -183,7 +200,7 @@ let inflightRefresh: Promise<string> | null = null;
 /**
  * Current access token of the stored login, refreshed first when it expires
  * within a minute or is the token the API just rejected. Concurrent callers
- * share one refresh.
+ * share one refresh, and other CLI processes wait for it through a lock.
  */
 export async function getFreshAccessToken(
   options: { rejectedToken?: string; now?: () => number } = {}
@@ -193,14 +210,17 @@ export async function getFreshAccessToken(
   const login = getStoredLogin();
   if (!login) throw new LoginExpiredError();
 
-  const rejected =
-    options.rejectedToken !== undefined &&
-    options.rejectedToken === login.accessToken;
-  if (!rejected && login.expiresAt - now() > REFRESH_SKEW_MS) {
+  if (
+    login.accessToken !== options.rejectedToken &&
+    login.expiresAt - now() > REFRESH_SKEW_MS
+  ) {
     return login.accessToken;
   }
 
-  inflightRefresh = refreshLogin(login, now).finally(() => {
+  inflightRefresh = withCredentialsLock(
+    () => refreshLogin(login, options.rejectedToken, now),
+    REFRESH_LOCK
+  ).finally(() => {
     inflightRefresh = null;
   });
   return inflightRefresh;
