@@ -379,6 +379,20 @@ describe('runChecks', () => {
     expect(checkByName(checks, 'Local .env').status).toBe('warn');
   });
 
+  it('does not compare a .env key with a device login access token', async () => {
+    useDeviceLogin();
+    fs.writeFileSync(path.join(tmpCwd, '.env'), 'FIRECRAWL_API_KEY=fc-local\n');
+    stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });
+    try {
+      const { checks } = await runChecks({});
+      const localEnv = checkByName(checks, 'Local .env');
+      expect(localEnv.status).toBe('pass');
+      expect(localEnv.fix).toBeUndefined();
+    } finally {
+      signOutDeviceLogin();
+    }
+  });
+
   it('warns on custom (non-default) API URL', async () => {
     initializeConfig({ apiKey: 'fc-test', apiUrl: 'http://localhost:3002' });
     stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });

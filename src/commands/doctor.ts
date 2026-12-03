@@ -632,7 +632,7 @@ export async function runChecks(options: DoctorOptions = {}): Promise<{
           status: 'fail' as const,
           message: 'not checked',
         },
-    checkLocalEnv(local, apiKey),
+    checkLocalEnv(local, isUsingOAuthLogin(apiKey) ? undefined : apiKey),
     checkGitignore(local),
     checkAgents(agents),
     checkMcp(agents),
