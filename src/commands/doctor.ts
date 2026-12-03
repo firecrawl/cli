@@ -12,7 +12,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import packageJson from '../../package.json';
-import { getConfig, LOGIN_GUIDANCE } from '../utils/config';
+import { getConfig, isUsingOAuthLogin, LOGIN_GUIDANCE } from '../utils/config';
 import { isJobId } from '../utils/job';
 import { detectAgents, type AgentDetection } from '../utils/agents';
 import { compareVersions, getLatestVersion } from '../utils/npm-registry';
@@ -67,6 +67,9 @@ function statusIcon(status: CheckStatus): string {
       return `${red}✗${reset}`;
   }
 }
+
+const DEVICE_LOGIN_SUPPORT_HINT =
+  'Run diagnosis is not available with a device login yet. Set FIRECRAWL_API_KEY or pass --api-key with a key from https://www.firecrawl.dev/app/api-keys.';
 
 function maskApiKey(key: string): string {
   if (!key) return '';
@@ -326,7 +329,7 @@ function checkApiKey(
   return {
     name: 'API Key',
     status: 'pass',
-    message: `${maskApiKey(apiKey)} (${authSourceLabel(source)})`,
+    message: `${isUsingOAuthLogin(apiKey) ? 'device login' : maskApiKey(apiKey)} (${authSourceLabel(source)})`,
   };
 }
 
@@ -722,6 +725,9 @@ export async function runSupportAsk(options: DoctorOptions): Promise<number> {
         ? String((body as { error: unknown }).error)
         : `HTTP ${response.status}`;
     console.error(`${red}Error:${reset} ${detail}`);
+    if (response.status === 401 && isUsingOAuthLogin(apiKey)) {
+      console.error(DEVICE_LOGIN_SUPPORT_HINT);
+    }
     return 1;
   }
 
