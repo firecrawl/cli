@@ -20,7 +20,7 @@ import { updateHint } from '../utils/auto-update';
 import { detectInstallChannel } from '../utils/install-channel';
 import { getAuthSource, type AuthSource } from './status';
 import { integrationHeaders } from '../utils/integration';
-import { apiFetch } from '../utils/oauth';
+import { apiFetch, LoginExpiredError } from '../utils/oauth';
 import {
   bold,
   dim,
@@ -126,6 +126,9 @@ async function pingCreditUsage(
     }
     return { status: response.status, durationMs, body };
   } catch (error) {
+    if (error instanceof LoginExpiredError) {
+      return { status: 401, durationMs: Date.now() - start };
+    }
     return {
       status: 0,
       durationMs: Date.now() - start,

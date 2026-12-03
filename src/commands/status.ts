@@ -11,7 +11,7 @@ import { getConfig, validateConfig } from '../utils/config';
 import { loadCredentials } from '../utils/credentials';
 import { isSearchFeedbackDisabledLocally } from './search-feedback';
 import { integrationHeaders } from '../utils/integration';
-import { apiFetch } from '../utils/oauth';
+import { apiFetch, LoginExpiredError } from '../utils/oauth';
 import { bold, dim, green, orange, red, reset } from '../utils/terminal';
 
 export type AuthSource = 'env' | 'stored' | 'none';
@@ -167,6 +167,10 @@ export async function getStatus(): Promise<StatusResult> {
       };
     }
   } catch (error: any) {
+    if (error instanceof LoginExpiredError) {
+      result.authenticated = false;
+      result.authSource = getAuthSource();
+    }
     result.error = error?.message || 'Failed to fetch status';
   }
 

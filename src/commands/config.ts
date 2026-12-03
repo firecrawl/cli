@@ -4,7 +4,7 @@
  */
 
 import { loadCredentials, getConfigDirectoryPath } from '../utils/credentials';
-import { getConfig } from '../utils/config';
+import { getConfig, isUsingOAuthLogin } from '../utils/config';
 import { isAuthenticated, ensureAuthenticated } from '../utils/auth';
 
 export interface ConfigureOptions {
@@ -67,7 +67,7 @@ export async function viewConfig(): Promise<void> {
       : 'Not set';
 
     console.log('Status: ✓ Authenticated\n');
-    if (!credentials?.apiKey && credentials?.oauth) {
+    if (isUsingOAuthLogin() && credentials?.oauth) {
       console.log(`Login:    device login (${credentials.oauth.webUrl})`);
     } else {
       console.log(`API Key:  ${maskedKey}`);

@@ -58,7 +58,7 @@ function expectSkillsInstall(command: string) {
   );
 }
 import { configureWebDefaults } from '../../utils/web-defaults';
-import { getApiKey } from '../../utils/config';
+import { getApiKey, isUsingOAuthLogin } from '../../utils/config';
 import { browserLogin, isAuthenticated } from '../../utils/auth';
 import { saveCredentials } from '../../utils/credentials';
 import { getCatalogSkills } from '../../utils/skill-catalog';
@@ -86,9 +86,11 @@ vi.mock('../../utils/web-defaults', () => ({
 
 vi.mock('../../utils/config', () => {
   const getApiKey = vi.fn(() => 'fc-test-key');
+  const isUsingOAuthLogin = vi.fn(() => false);
   return {
     getApiKey,
-    getPortableApiKey: () => getApiKey(),
+    isUsingOAuthLogin,
+    getPortableApiKey: () => (isUsingOAuthLogin() ? undefined : getApiKey()),
     updateConfig: vi.fn(),
   };
 });
@@ -113,6 +115,7 @@ describe('handleSetupCommand', () => {
     vi.clearAllMocks();
     vi.mocked(detectGlobalSkillAgents).mockReturnValue([]);
     vi.mocked(getApiKey).mockReturnValue('fc-test-key');
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(false);
     vi.mocked(isAuthenticated).mockReturnValue(true);
     vi.mocked(browserLogin).mockResolvedValue({
       apiKey: 'fc-browser-key',
@@ -633,6 +636,42 @@ describe('handleSetupCommand', () => {
     );
     expect(vi.mocked(execFileSync).mock.calls.flat(2).join(' ')).not.toContain(
       'fc-test-key'
+    );
+  });
+
+  it('sets up keyless MCP and says why under a device login', async () => {
+    vi.mocked(getApiKey).mockReturnValue('fco_device_access_token');
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
+    const logSpy = vi.spyOn(console, 'log');
+
+    await handleSetupCommand('mcp', {
+      agent: 'claude-code',
+      global: true,
+      yes: true,
+    });
+
+    expect(execFileSync).toHaveBeenCalledWith(
+      'npx',
+      [
+        '-y',
+        'add-mcp@1.14.0',
+        'https://mcp.firecrawl.dev/v2/mcp',
+        '--name',
+        'firecrawl',
+        '--transport',
+        'http',
+        '--global',
+        '--agent',
+        'claude-code',
+        '--yes',
+      ],
+      expect.objectContaining({ stdio: 'inherit' })
+    );
+    expect(JSON.stringify(vi.mocked(execFileSync).mock.calls)).not.toContain(
+      'fco_device_access_token'
+    );
+    expect(logSpy.mock.calls.flat().join('\n')).toMatch(
+      /Device logins have no API key to share/
     );
   });
 

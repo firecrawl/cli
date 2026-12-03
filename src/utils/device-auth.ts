@@ -747,9 +747,12 @@ export async function pollDeviceToken(
       };
     }
 
+    // The device code is spent, so polling again cannot succeed.
     return {
-      status: 'transient_error',
-      detail: 'Server returned an incomplete authorization token response',
+      status: 'protocol_error',
+      httpStatus: response.status,
+      errorCode: 'invalid_token_response',
+      description: 'missing access or refresh token',
     };
   }
 

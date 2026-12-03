@@ -13,10 +13,12 @@ import type {
 import * as credentials from '../../utils/credentials';
 import {
   getConfig,
+  getCredentialIdentity,
   getPortableApiKey,
   initializeConfig,
   isUsingOAuthLogin,
   resetConfig,
+  updateConfig,
 } from '../../utils/config';
 import { getClient, keyedGet, resetClient } from '../../utils/client';
 import {
@@ -27,6 +29,7 @@ import {
   revokeLogin,
 } from '../../utils/oauth';
 import { handleLogoutCommand } from '../../commands/logout';
+import { handleEnvPullCommand } from '../../commands/env';
 
 let store: StoredCredentials | null = null;
 
@@ -126,6 +129,24 @@ describe('device login tokens', () => {
       expect(getConfig().apiKey).toBe('fc-legacy');
       expect(isUsingOAuthLogin()).toBe(false);
       expect(getPortableApiKey()).toBe('fc-legacy');
+    });
+
+    it('leaves a command-level --api-key request untouched while a login is stored', async () => {
+      updateConfig({ apiKey: 'fc-flag' });
+      fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'nope' }, 401));
+
+      const init = { headers: { Authorization: 'Bearer fc-flag' } };
+      await apiFetch(`${API_URL}/v2/team/credit-usage`, init);
+
+      expect(isUsingOAuthLogin()).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][1]).toBe(init);
+    });
+
+    it('refuses to write a device login into .env', async () => {
+      await expect(handleEnvPullCommand({})).rejects.toThrow(
+        /device login, which has no API key/
+      );
     });
 
     it('leaves requests made with an API key untouched', async () => {
@@ -240,6 +261,33 @@ describe('device login tokens', () => {
   });
 
   describe('apiFetch', () => {
+    it('uses tokens another process rotated while this one still holds the old token', async () => {
+      store!.oauth = login({
+        accessToken: 'fco_other',
+        refreshToken: 'fcr_other',
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse({ success: true }));
+
+      await apiFetch(`${API_URL}/v2/team/credit-usage`, {
+        headers: { Authorization: 'Bearer fco_old' },
+      });
+
+      expect(authHeader(fetchMock.mock.calls[0][1])).toBe('Bearer fco_other');
+      expect(isUsingOAuthLogin('fco_old')).toBe(true);
+      expect(getPortableApiKey()).toBeUndefined();
+    });
+
+    it('keeps the credential identity stable across refreshes', async () => {
+      const before = getCredentialIdentity();
+      store!.oauth!.expiresAt = Date.now() - 1;
+      fetchMock.mockResolvedValueOnce(tokenResponse(1));
+      await getFreshAccessToken();
+
+      expect(getConfig().apiKey).toBe('fco_new1');
+      expect(getCredentialIdentity()).toBe(before);
+      expect(before).not.toContain('fco_');
+    });
+
     it('sends the access token, refreshes once on 401, and retries once', async () => {
       fetchMock
         .mockResolvedValueOnce(jsonResponse({ error: 'Unauthorized' }, 401))

@@ -353,13 +353,16 @@ describe('pollDeviceToken', () => {
     });
   });
 
-  it('does not complete on a 200 without both tokens', async () => {
+  it('fails without retrying on a 200 that lacks either token', async () => {
     fetchMock.mockImplementationOnce(
       jsonResponse({ access_token: SECRET_ACCESS_TOKEN, expires_in: 3600 })
     );
 
     const result = await pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE);
-    expect(result.status).toBe('transient_error');
+    expect(result).toMatchObject({
+      status: 'protocol_error',
+      errorCode: 'invalid_token_response',
+    });
   });
 
   it('classifies RFC 8628 error states accurately', async () => {

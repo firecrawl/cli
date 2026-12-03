@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
-import { getConfig, isCustomApiUrl, validateConfig } from '../utils/config';
+import {
+  getConfig,
+  getCredentialIdentity,
+  isCustomApiUrl,
+  validateConfig,
+} from '../utils/config';
 import { getClient } from '../utils/client';
 import { getCliOrigin } from '../utils/agent-origin';
 import {
@@ -360,7 +365,7 @@ export async function executeEndpointFeedback(
         '--valuable-results is only supported for search feedback.'
       );
     }
-    const scope = feedbackTokenScope(apiKey);
+    const scope = feedbackTokenScope(getCredentialIdentity(apiKey));
     const attribution =
       options.endpoint === 'alexandria'
         ? resolveAlexandriaTokens(options, scope)

@@ -18,6 +18,9 @@ export const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
 export const REVOKE_TIMEOUT_MS = 5_000;
 const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 3600;
 
+export const DEVICE_LOGIN_KEYLESS_NOTICE =
+  'Device logins have no API key to share, so Firecrawl MCP is set up keyless. Set FIRECRAWL_API_KEY to use your account.';
+
 export const LOGIN_EXPIRED_MESSAGE =
   'Your Firecrawl login has expired or was revoked. Run "firecrawl login" to sign in again.';
 
@@ -116,7 +119,7 @@ function clearStoredLogin(login: StoredOAuthLogin): void {
   if (loadCredentials()?.oauth?.refreshToken === login.refreshToken) {
     saveCredentials({ oauth: undefined });
   }
-  if (getConfig().apiKey === login.accessToken) {
+  if (getConfig().oauthLogin) {
     updateConfig({ apiKey: undefined });
   }
 }
@@ -152,8 +155,8 @@ async function refreshLogin(
       webUrl: login.webUrl,
     };
     saveCredentials({ oauth: next });
-    if (getConfig().apiKey === login.accessToken) {
-      updateConfig({ apiKey: next.accessToken });
+    if (getConfig().oauthLogin) {
+      updateConfig({ apiKey: next.accessToken, oauthLogin: true });
     }
     return next.accessToken;
   }
@@ -227,14 +230,17 @@ export async function revokeLogin(
 }
 
 /**
- * fetch for Firecrawl API requests. With a device login, an authorized request
- * carries a fresh access token and is retried once after a 401.
+ * fetch for Firecrawl API requests. A request carrying a device login access
+ * token is sent with a fresh one and retried once after a 401.
  */
 export async function apiFetch(
   url: string,
   init: RequestInit = {}
 ): Promise<Response> {
-  if (!new Headers(init.headers).has('Authorization') || !isUsingOAuthLogin()) {
+  const bearer = new Headers(init.headers)
+    .get('Authorization')
+    ?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!bearer || !isUsingOAuthLogin(bearer)) {
     return fetch(url, init);
   }
   const send = (token: string) => {

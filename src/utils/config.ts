@@ -10,12 +10,17 @@ export interface GlobalConfig {
   timeoutMs?: number;
   maxRetries?: number;
   backoffFactor?: number;
+  /** True when apiKey is an access token of the stored device login. */
+  oauthLogin?: boolean;
 }
 
 /**
  * Global configuration instance
  */
 let globalConfig: GlobalConfig = {};
+
+/** Access tokens this process has used for the stored device login. */
+const oauthTokens = new Set<string>();
 
 /**
  * Initialize global configuration
@@ -26,12 +31,14 @@ export function initializeConfig(config: Partial<GlobalConfig> = {}): void {
   // Priority: provided config > env vars > stored credentials
   const storedCredentials = loadCredentials();
 
+  const apiKey =
+    config.apiKey || process.env.FIRECRAWL_API_KEY || storedCredentials?.apiKey;
+  const oauthToken = apiKey ? undefined : storedCredentials?.oauth?.accessToken;
+  if (oauthToken) oauthTokens.add(oauthToken);
+
   globalConfig = {
-    apiKey:
-      config.apiKey ||
-      process.env.FIRECRAWL_API_KEY ||
-      storedCredentials?.apiKey ||
-      storedCredentials?.oauth?.accessToken,
+    apiKey: apiKey || oauthToken,
+    oauthLogin: oauthToken ? true : undefined,
     apiUrl:
       config.apiUrl ||
       process.env.FIRECRAWL_API_URL ||
@@ -57,6 +64,12 @@ export function updateConfig(config: Partial<GlobalConfig>): void {
     ...globalConfig,
     ...config,
   };
+  if ('apiKey' in config && config.oauthLogin === undefined) {
+    globalConfig.oauthLogin = undefined;
+  }
+  if (globalConfig.oauthLogin && globalConfig.apiKey) {
+    oauthTokens.add(globalConfig.apiKey);
+  }
 }
 
 /**
@@ -74,12 +87,31 @@ export function getApiKey(providedKey?: string): string | undefined {
 }
 
 /**
- * True when the request credential is the access token of the stored device
- * login, so requests must go through token refresh.
+ * True when the credential in use (or providedKey, when given) is an access
+ * token of the stored device login, so requests must go through token refresh.
  */
 export function isUsingOAuthLogin(providedKey?: string): boolean {
-  const token = getApiKey(providedKey);
-  return !!token && token === loadCredentials()?.oauth?.accessToken;
+  if (!globalConfig.apiKey) {
+    if (process.env.FIRECRAWL_API_KEY) return false;
+    const stored = loadCredentials();
+    const token = stored?.apiKey ? undefined : stored?.oauth?.accessToken;
+    return !!token && (providedKey === undefined || providedKey === token);
+  }
+  if (!globalConfig.oauthLogin) return false;
+  return providedKey === undefined || oauthTokens.has(providedKey);
+}
+
+/**
+ * Stable identity of the credential in use: the API key, or the device login,
+ * whose access tokens rotate.
+ */
+export function getCredentialIdentity(
+  providedKey?: string
+): string | undefined {
+  if (isUsingOAuthLogin(providedKey)) {
+    return `device-login:${loadCredentials()?.oauth?.webUrl ?? ''}`;
+  }
+  return getApiKey(providedKey);
 }
 
 /**
@@ -129,4 +161,5 @@ export function validateConfig(apiKey?: string): void {
  */
 export function resetConfig(): void {
   globalConfig = {};
+  oauthTokens.clear();
 }

@@ -136,13 +136,10 @@ export async function handleLoginCommand(
   // alongside the existing API key rather than starting an interactive login flow.
   if (isCustomUrl && !options.apiKey && !hasExplicitMethod) {
     const existingApiKey = getApiKey();
+    const keep = isUsingOAuthLogin() ? {} : { apiKey: existingApiKey };
     try {
-      saveCredentials(
-        isUsingOAuthLogin()
-          ? { apiUrl }
-          : { apiKey: existingApiKey, apiUrl: apiUrl }
-      );
-      updateConfig({ apiKey: existingApiKey, apiUrl });
+      saveCredentials({ ...keep, apiUrl });
+      updateConfig({ ...keep, apiUrl });
       console.log('✓ API URL updated successfully!');
     } catch (error) {
       console.error(

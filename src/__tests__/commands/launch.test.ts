@@ -21,7 +21,11 @@ vi.mock('../../commands/setup', () => ({
 
 vi.mock('../../utils/config', () => {
   const getApiKey = vi.fn(() => undefined);
-  return { getApiKey, getPortableApiKey: () => getApiKey() };
+  return {
+    getApiKey,
+    getPortableApiKey: () => getApiKey(),
+    isUsingOAuthLogin: () => false,
+  };
 });
 
 describe('handleLaunchCommand', () => {

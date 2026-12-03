@@ -25,7 +25,12 @@ import {
 } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { getPortableApiKey, updateConfig } from '../utils/config';
+import {
+  getPortableApiKey,
+  isUsingOAuthLogin,
+  updateConfig,
+} from '../utils/config';
+import { DEVICE_LOGIN_KEYLESS_NOTICE } from '../utils/oauth';
 import { browserLogin, isAuthenticated } from '../utils/auth';
 import { promptInput } from '../utils/prompt';
 import { saveCredentials } from '../utils/credentials';
@@ -734,6 +739,9 @@ export async function installMcp(
   }
 
   const apiKey = options.keyless ? undefined : getPortableApiKey();
+  if (!options.keyless && !apiKey && !options.quiet && isUsingOAuthLogin()) {
+    console.log(DEVICE_LOGIN_KEYLESS_NOTICE);
+  }
   const resolvedAgent = resolveMcpAgent(options.agent);
   if (resolvedAgent.kind === 'all-launchers' && options.project && apiKey) {
     throw new Error(

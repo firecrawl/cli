@@ -932,7 +932,11 @@ export async function persistLogin(
   const previous = getStoredLogin();
   if ('oauth' in result) {
     saveCredentials({ apiKey: undefined, oauth: result.oauth, apiUrl });
-    updateConfig({ apiKey: result.oauth.accessToken, apiUrl });
+    updateConfig({
+      apiKey: result.oauth.accessToken,
+      apiUrl,
+      oauthLogin: true,
+    });
   } else {
     const effectiveApiUrl = result.apiUrl || apiUrl;
     saveCredentials({
