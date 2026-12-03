@@ -4,7 +4,7 @@
  */
 
 import { loadCredentials, getConfigDirectoryPath } from '../utils/credentials';
-import { getConfig, isUsingOAuthLogin } from '../utils/config';
+import { getApiKey, getConfig, isUsingOAuthLogin } from '../utils/config';
 import { isAuthenticated, ensureAuthenticated } from '../utils/auth';
 
 export interface ConfigureOptions {
@@ -62,8 +62,9 @@ export async function viewConfig(): Promise<void> {
   console.log('└─────────────────────────────────────────┘\n');
 
   if (isAuthenticated()) {
-    const maskedKey = credentials?.apiKey
-      ? `${credentials.apiKey.substring(0, 6)}...${credentials.apiKey.slice(-4)}`
+    const apiKey = getApiKey();
+    const maskedKey = apiKey
+      ? `${apiKey.substring(0, 6)}...${apiKey.slice(-4)}`
       : 'Not set';
 
     console.log('Status: ✓ Authenticated\n');

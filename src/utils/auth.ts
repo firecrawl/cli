@@ -931,7 +931,11 @@ export async function persistLogin(
 ): Promise<void> {
   const previous = getStoredLogin();
   if ('oauth' in result) {
-    saveCredentials({ apiKey: undefined, oauth: result.oauth, apiUrl });
+    saveCredentials({
+      apiKey: undefined,
+      oauth: { ...result.oauth, loginId: crypto.randomUUID() },
+      apiUrl,
+    });
     updateConfig({
       apiKey: result.oauth.accessToken,
       apiUrl,

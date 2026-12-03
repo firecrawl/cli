@@ -109,7 +109,8 @@ export function getCredentialIdentity(
   providedKey?: string
 ): string | undefined {
   if (isUsingOAuthLogin(providedKey)) {
-    return `device-login:${loadCredentials()?.oauth?.webUrl ?? ''}`;
+    const oauth = loadCredentials()?.oauth;
+    return `device-login:${oauth?.loginId ?? oauth?.webUrl ?? ''}`;
   }
   return getApiKey(providedKey);
 }

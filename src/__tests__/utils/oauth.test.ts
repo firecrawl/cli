@@ -30,6 +30,7 @@ import {
 } from '../../utils/oauth';
 import { handleLogoutCommand } from '../../commands/logout';
 import { handleEnvPullCommand } from '../../commands/env';
+import { persistLogin } from '../../utils/auth';
 
 let store: StoredCredentials | null = null;
 
@@ -55,6 +56,7 @@ function login(overrides: Partial<StoredOAuthLogin> = {}): StoredOAuthLogin {
     refreshToken: 'fcr_old',
     expiresAt: Date.now() + 3600_000,
     webUrl: WEB_HOST,
+    loginId: 'login-1',
     ...overrides,
   };
 }
@@ -394,6 +396,34 @@ describe('device login tokens', () => {
       ).rejects.toThrow();
       expect(seen).toEqual(['Bearer fc-env']);
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('persistLogin', () => {
+    it('makes a new device login the active, refreshable credential and revokes the old one', async () => {
+      process.env.FIRECRAWL_API_KEY = '';
+      store = { apiKey: 'fc-legacy' };
+      initializeConfig();
+      expect(isUsingOAuthLogin()).toBe(false);
+
+      await persistLogin({ oauth: login({ accessToken: 'fco_a' }) }, API_URL);
+      const first = getCredentialIdentity();
+
+      expect(store!.apiKey).toBeUndefined();
+      expect(getConfig().apiKey).toBe('fco_a');
+      expect(isUsingOAuthLogin()).toBe(true);
+      expect(getPortableApiKey()).toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }));
+      await persistLogin(
+        { oauth: login({ accessToken: 'fco_b', refreshToken: 'fcr_b' }) },
+        API_URL
+      );
+
+      expect(fetchMock.mock.calls[0][0]).toBe(REVOKE_URL);
+      expect(formBody(fetchMock.mock.calls[0][1]).token).toBe('fcr_old');
+      expect(getCredentialIdentity()).not.toBe(first);
     });
   });
 

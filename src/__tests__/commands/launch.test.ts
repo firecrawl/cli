@@ -4,7 +4,7 @@ import { select } from '@inquirer/prompts';
 import { handleLaunchCommand } from '../../commands/launch';
 import { installMcp, installSkillsForAgent } from '../../commands/setup';
 import { ALL_SKILL_REPOS } from '../../commands/skills-install';
-import { getApiKey } from '../../utils/config';
+import { getApiKey, isUsingOAuthLogin } from '../../utils/config';
 
 vi.mock('child_process', () => ({
   spawnSync: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock('../../utils/config', () => {
   return {
     getApiKey,
     getPortableApiKey: () => getApiKey(),
-    isUsingOAuthLogin: () => false,
+    isUsingOAuthLogin: vi.fn(() => false),
   };
 });
 
@@ -35,6 +35,7 @@ describe('handleLaunchCommand', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getApiKey).mockReturnValue(undefined);
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(false);
     originalApiKey = process.env.FIRECRAWL_API_KEY;
     delete process.env.FIRECRAWL_API_KEY;
     vi.mocked(spawnSync).mockReturnValue({ status: 0 } as never);
@@ -87,6 +88,18 @@ describe('handleLaunchCommand', () => {
       ALL_SKILL_REPOS
     );
     expect(spawnSync).not.toHaveBeenCalled();
+  });
+
+  it('says why MCP is keyless when the CLI uses a device login', async () => {
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleLaunchCommand('claude', { install: true });
+
+    expect(logSpy.mock.calls.flat().join('\n')).toMatch(
+      /Device logins have no API key to share/
+    );
+    logSpy.mockRestore();
   });
 
   it('supports setup and config as install-mode aliases', async () => {

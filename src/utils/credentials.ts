@@ -13,6 +13,8 @@ export interface StoredOAuthLogin {
   refreshToken: string;
   expiresAt: number;
   webUrl: string;
+  /** Random id fixed for the life of one login. */
+  loginId?: string;
 }
 
 export interface StoredCredentials {

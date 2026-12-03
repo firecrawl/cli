@@ -238,6 +238,7 @@ describe('handleLoginCommand', () => {
         refreshToken: SECRET_REFRESH_TOKEN,
         expiresAt: expect.any(Number),
         webUrl: WEB_HOST,
+        loginId: expect.any(String),
       },
       apiUrl: 'https://api.firecrawl.dev',
     });
@@ -467,6 +468,30 @@ describe('handleLoginCommand', () => {
       handleLoginCommand({ apiKey: 'fc-direct', browser: true })
     ).rejects.toThrow('process.exit(1)');
     expect(credentials.saveCredentials).not.toHaveBeenCalled();
+  });
+
+  it('keeps a device login when only --api-url changes', async () => {
+    vi.mocked(credentials.loadCredentials).mockReturnValue({
+      oauth: {
+        accessToken: SECRET_ACCESS_TOKEN,
+        refreshToken: SECRET_REFRESH_TOKEN,
+        expiresAt: Date.now() + 3600_000,
+        webUrl: WEB_HOST,
+      },
+    });
+    config.initializeConfig();
+
+    await handleLoginCommand({ apiUrl: 'http://localhost:3002' });
+
+    expect(credentials.saveCredentials).toHaveBeenCalledWith({
+      apiUrl: 'http://localhost:3002',
+    });
+    expect(config.getConfig()).toMatchObject({
+      apiKey: SECRET_ACCESS_TOKEN,
+      apiUrl: 'http://localhost:3002',
+      oauthLogin: true,
+    });
+    expect(config.isUsingOAuthLogin()).toBe(true);
   });
 
   it('applies FIRECRAWL_WEB_URL when browserLogin or deviceLogin is called without a URL', async () => {

@@ -153,6 +153,7 @@ async function refreshLogin(
       refreshToken: parsed.refreshToken ?? login.refreshToken,
       expiresAt: parsed.expiresAt,
       webUrl: login.webUrl,
+      loginId: login.loginId,
     };
     saveCredentials({ oauth: next });
     if (getConfig().oauthLogin) {
