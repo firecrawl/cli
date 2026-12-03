@@ -254,6 +254,36 @@ describe('device login tokens', () => {
       expect(store!.oauth!.refreshToken).toBe('fcr_other');
     });
 
+    it('keeps a new login that replaced this one during the refresh', async () => {
+      store!.oauth!.expiresAt = Date.now() - 1;
+      fetchMock.mockImplementationOnce(async () => {
+        store!.oauth = login({
+          accessToken: 'fco_other',
+          refreshToken: 'fcr_other',
+          loginId: 'login-2',
+        });
+        return tokenResponse(1);
+      });
+
+      await expect(getFreshAccessToken()).resolves.toBe('fco_other');
+      expect(store!.oauth).toMatchObject({
+        accessToken: 'fco_other',
+        refreshToken: 'fcr_other',
+        loginId: 'login-2',
+      });
+    });
+
+    it('keeps an API key stored during the refresh', async () => {
+      store!.oauth!.expiresAt = Date.now() - 1;
+      fetchMock.mockImplementationOnce(async () => {
+        store = { apiKey: 'fc-new', apiUrl: API_URL };
+        return tokenResponse(1);
+      });
+
+      await expect(getFreshAccessToken()).resolves.toBe('fco_new1');
+      expect(store).toEqual({ apiKey: 'fc-new', apiUrl: API_URL });
+    });
+
     it('keeps the login on a transient refresh failure', async () => {
       store!.oauth!.expiresAt = Date.now() - 1;
       fetchMock.mockResolvedValueOnce(
@@ -479,6 +509,20 @@ describe('device login tokens', () => {
       expect(getConfig().apiKey).toBe('fc-init');
       expect(isUsingOAuthLogin()).toBe(false);
       expect(getPortableApiKey()).toBe('fc-init');
+    });
+
+    it('keeps the stored API URL instead of FIRECRAWL_API_URL', async () => {
+      store!.apiUrl = 'https://firecrawl.internal.example';
+      process.env.FIRECRAWL_API_URL = 'http://localhost:3002';
+      resetConfig();
+      initializeConfig();
+
+      await stepAuth({ apiKey: 'fc-init' });
+
+      expect(store).toEqual({
+        apiKey: 'fc-init',
+        apiUrl: 'https://firecrawl.internal.example',
+      });
     });
   });
 

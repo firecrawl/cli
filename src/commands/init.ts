@@ -17,7 +17,8 @@ import {
   persistLogin,
   type LoginResult,
 } from '../utils/auth';
-import { getApiKey, getConfig } from '../utils/config';
+import { loadCredentials } from '../utils/credentials';
+import { getApiKey } from '../utils/config';
 import {
   buildSkillsInstallArgs,
   cleanNpmEnv,
@@ -461,7 +462,7 @@ function installGlobalCli(): boolean {
 
 /** Store an API key like "firecrawl login --api-key", replacing a device login. */
 async function persistApiKey(apiKey: string): Promise<void> {
-  const apiUrl = getConfig().apiUrl || DEFAULT_LOGIN_API_URL;
+  const apiUrl = loadCredentials()?.apiUrl || DEFAULT_LOGIN_API_URL;
   await persistLogin({ apiKey, apiUrl }, apiUrl);
 }
 
