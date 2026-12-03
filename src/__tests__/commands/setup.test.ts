@@ -84,10 +84,14 @@ vi.mock('../../utils/web-defaults', () => ({
   configureWebDefaults: vi.fn(async () => []),
 }));
 
-vi.mock('../../utils/config', () => ({
-  getApiKey: vi.fn(() => 'fc-test-key'),
-  updateConfig: vi.fn(),
-}));
+vi.mock('../../utils/config', () => {
+  const getApiKey = vi.fn(() => 'fc-test-key');
+  return {
+    getApiKey,
+    getPortableApiKey: () => getApiKey(),
+    updateConfig: vi.fn(),
+  };
+});
 
 vi.mock('../../utils/auth', () => ({
   isAuthenticated: vi.fn(() => true),

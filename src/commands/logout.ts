@@ -1,24 +1,28 @@
 /**
  * Logout command implementation
- * Clears stored credentials
+ * Revokes a device login and clears stored credentials
  */
 
-import {
-  deleteCredentials,
-  loadCredentials,
-  getConfigDirectoryPath,
-} from '../utils/credentials';
+import { deleteCredentials, loadCredentials } from '../utils/credentials';
 import { updateConfig } from '../utils/config';
+import { getStoredLogin, revokeLogin } from '../utils/oauth';
 
 /**
  * Main logout command handler
  */
 export async function handleLogoutCommand(): Promise<void> {
   const credentials = loadCredentials();
+  const login = getStoredLogin();
 
-  if (!credentials || !credentials.apiKey) {
+  if (!credentials || (!credentials.apiKey && !login)) {
     console.log('No credentials found. You are not logged in.');
     return;
+  }
+
+  if (login && !(await revokeLogin(login))) {
+    console.log(
+      'Could not revoke the login session on the server; it expires on its own.'
+    );
   }
 
   try {

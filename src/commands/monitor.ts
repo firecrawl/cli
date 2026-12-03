@@ -22,6 +22,7 @@ import { getConfig, validateConfig } from '../utils/config';
 import { getCliOrigin } from '../utils/agent-origin';
 import { writeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
 
@@ -73,7 +74,7 @@ async function monitorRequest(
       ? { ...init.body, origin: getCliOrigin() }
       : init.body;
 
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: init.method ?? 'GET',
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

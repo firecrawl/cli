@@ -20,6 +20,7 @@ import { updateHint } from '../utils/auto-update';
 import { detectInstallChannel } from '../utils/install-channel';
 import { getAuthSource, type AuthSource } from './status';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 import {
   bold,
   dim,
@@ -108,7 +109,7 @@ async function pingCreditUsage(
   const url = `${trimApiUrl(apiUrl)}/v2/team/credit-usage`;
   const start = Date.now();
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -144,7 +145,7 @@ async function fetchQueueStatus(
 }> {
   const url = `${trimApiUrl(apiUrl)}/v2/team/queue-status`;
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -687,7 +688,7 @@ export async function runSupportAsk(options: DoctorOptions): Promise<number> {
   const url = `${trimApiUrl(apiUrl)}/v2/support/ask`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await apiFetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,

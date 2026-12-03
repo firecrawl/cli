@@ -7,9 +7,18 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
+/** OAuth tokens from device login. expiresAt is the access token expiry in epoch ms. */
+export interface StoredOAuthLogin {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  webUrl: string;
+}
+
 export interface StoredCredentials {
   apiKey?: string;
   apiUrl?: string;
+  oauth?: StoredOAuthLogin;
 }
 
 /**

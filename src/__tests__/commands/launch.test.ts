@@ -19,9 +19,10 @@ vi.mock('../../commands/setup', () => ({
   installSkillsForAgent: vi.fn(async () => undefined),
 }));
 
-vi.mock('../../utils/config', () => ({
-  getApiKey: vi.fn(() => undefined),
-}));
+vi.mock('../../utils/config', () => {
+  const getApiKey = vi.fn(() => undefined);
+  return { getApiKey, getPortableApiKey: () => getApiKey() };
+});
 
 describe('handleLaunchCommand', () => {
   const originalIsTty = process.stdin.isTTY;

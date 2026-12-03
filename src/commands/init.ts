@@ -10,7 +10,13 @@ import {
   PACKAGE_MANAGERS,
   type PackageManager,
 } from '../utils/package-manager';
-import { isAuthenticated, browserLogin, interactiveLogin } from '../utils/auth';
+import {
+  isAuthenticated,
+  browserLogin,
+  interactiveLogin,
+  persistLogin,
+  type LoginResult,
+} from '../utils/auth';
 import { saveCredentials } from '../utils/credentials';
 import { updateConfig, getApiKey } from '../utils/config';
 import {
@@ -36,6 +42,8 @@ import {
   type WebAgent,
 } from '../utils/web-defaults';
 import { installMcp } from './setup';
+
+const DEFAULT_LOGIN_API_URL = 'https://api.firecrawl.dev';
 import {
   bold,
   dim,
@@ -497,17 +505,19 @@ export async function stepAuth(options: InitOptions): Promise<boolean> {
   }
 
   try {
-    let result: { apiKey: string; apiUrl?: string; teamName?: string };
+    let result: LoginResult;
     if (method === 'browser') {
       result = await browserLogin();
     } else {
       result = await interactiveLogin();
     }
 
-    saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-    updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
+    await persistLogin(result, DEFAULT_LOGIN_API_URL);
 
-    const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
+    const teamSuffix =
+      'teamName' in result && result.teamName
+        ? ` (Team: ${result.teamName})`
+        : '';
     console.log(`  ${green}✓${reset} Authenticated${teamSuffix}\n`);
     return true;
   } catch (error) {
@@ -1012,15 +1022,17 @@ async function runNonInteractive(options: InitOptions): Promise<void> {
     } else {
       console.log(`${stepLabel()} Authenticating with Firecrawl...`);
       try {
-        let result: { apiKey: string; apiUrl?: string; teamName?: string };
+        let result: LoginResult;
         if (options.browser) {
           result = await browserLogin();
         } else {
           result = await interactiveLogin();
         }
-        saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-        updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-        const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
+        await persistLogin(result, DEFAULT_LOGIN_API_URL);
+        const teamSuffix =
+          'teamName' in result && result.teamName
+            ? ` (Team: ${result.teamName})`
+            : '';
         console.log(`${green}✓${reset} Authenticated${teamSuffix}\n`);
       } catch (error) {
         console.error(

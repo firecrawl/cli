@@ -13,6 +13,7 @@ import {
 } from '../utils/interact-session';
 import { writeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 export interface InteractExecuteOptions {
   scrapeId?: string;
@@ -97,7 +98,7 @@ export async function handleInteractExecute(
     if (options.timeout !== undefined) body.timeout = options.timeout;
 
     const url = `${apiUrl}/v2/scrape/${scrapeId}/interact`;
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'POST',
       headers: buildHeaders(apiKey, keyless),
       body: JSON.stringify(body),
@@ -165,7 +166,7 @@ export async function handleInteractStop(
     const { apiKey, apiUrl, keyless } = resolveApiConfig(options);
 
     const url = `${apiUrl}/v2/scrape/${scrapeId}/interact`;
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'DELETE',
       headers: buildHeaders(apiKey, keyless),
     });

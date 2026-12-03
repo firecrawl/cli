@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { getApiKey, getConfig, LOGIN_GUIDANCE } from '../utils/config';
 import { writeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 type TermsOptions = {
   apiKey?: string;
@@ -37,7 +38,7 @@ export async function requestTerms(
     getConfig().apiUrl ||
     'https://api.firecrawl.dev'
   ).replace(/\/$/, '');
-  const response = await fetch(`${base}/exchange/provider-terms`, {
+  const response = await apiFetch(`${base}/exchange/provider-terms`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${key}`,

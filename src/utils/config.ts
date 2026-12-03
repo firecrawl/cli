@@ -30,7 +30,8 @@ export function initializeConfig(config: Partial<GlobalConfig> = {}): void {
     apiKey:
       config.apiKey ||
       process.env.FIRECRAWL_API_KEY ||
-      storedCredentials?.apiKey,
+      storedCredentials?.apiKey ||
+      storedCredentials?.oauth?.accessToken,
     apiUrl:
       config.apiUrl ||
       process.env.FIRECRAWL_API_URL ||
@@ -69,7 +70,24 @@ export function getApiKey(providedKey?: string): string | undefined {
 
   // Fallback to stored credentials if not already loaded
   const storedCredentials = loadCredentials();
-  return storedCredentials?.apiKey;
+  return storedCredentials?.apiKey || storedCredentials?.oauth?.accessToken;
+}
+
+/**
+ * True when the request credential is the access token of the stored device
+ * login, so requests must go through token refresh.
+ */
+export function isUsingOAuthLogin(providedKey?: string): boolean {
+  const token = getApiKey(providedKey);
+  return !!token && token === loadCredentials()?.oauth?.accessToken;
+}
+
+/**
+ * The API key to hand to other tools (MCP configs, .env files, launched
+ * agents). Short-lived OAuth access tokens are never handed out.
+ */
+export function getPortableApiKey(): string | undefined {
+  return isUsingOAuthLogin() ? undefined : getApiKey();
 }
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
