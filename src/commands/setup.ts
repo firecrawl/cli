@@ -25,15 +25,10 @@ import {
 } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import {
-  getPortableApiKey,
-  isUsingOAuthLogin,
-  updateConfig,
-} from '../utils/config';
+import { getPortableApiKey, isUsingOAuthLogin } from '../utils/config';
 import { DEVICE_LOGIN_KEYLESS_NOTICE } from '../utils/oauth';
-import { browserLogin, isAuthenticated } from '../utils/auth';
+import { browserLogin, isAuthenticated, persistLogin } from '../utils/auth';
 import { promptInput } from '../utils/prompt';
-import { saveCredentials } from '../utils/credentials';
 import { getCatalogSkills } from '../utils/skill-catalog';
 import { rememberSkillInstall } from '../utils/skill-update-notice';
 import {
@@ -456,8 +451,7 @@ async function offerSkillsAuth(options: SetupOptions): Promise<void> {
 
   try {
     const result = await browserLogin();
-    saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-    updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
+    await persistLogin(result, result.apiUrl);
     const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
     console.log(`${green}✓${reset} Authenticated${teamSuffix}`);
   } catch (error) {

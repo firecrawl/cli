@@ -31,6 +31,7 @@ import {
 import { handleLogoutCommand } from '../../commands/logout';
 import { handleEnvPullCommand } from '../../commands/env';
 import { persistLogin } from '../../utils/auth';
+import { handleInitCommand, stepAuth } from '../../commands/init';
 
 let store: StoredCredentials | null = null;
 
@@ -428,6 +429,56 @@ describe('device login tokens', () => {
       expect(fetchMock.mock.calls[0][0]).toBe(REVOKE_URL);
       expect(formBody(fetchMock.mock.calls[0][1]).token).toBe('fcr_old');
       expect(getCredentialIdentity()).not.toBe(first);
+    });
+
+    it('replaces and revokes a device login with the API key of a browser login', async () => {
+      fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }));
+
+      await persistLogin(
+        { apiKey: 'fc-browser', apiUrl: API_URL, teamName: 'Team' },
+        API_URL
+      );
+
+      expect(store).toEqual({ apiKey: 'fc-browser', apiUrl: API_URL });
+      expect(fetchMock.mock.calls[0][0]).toBe(REVOKE_URL);
+      expect(formBody(fetchMock.mock.calls[0][1]).token).toBe('fcr_old');
+      expect(getConfig().apiKey).toBe('fc-browser');
+      expect(isUsingOAuthLogin()).toBe(false);
+    });
+  });
+
+  describe('init --api-key', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }));
+    });
+
+    afterEach(() => {
+      process.exitCode = 0;
+    });
+
+    it.each([
+      [
+        'non-interactive',
+        () =>
+          handleInitCommand({
+            yes: true,
+            skipInstall: true,
+            skipSkills: true,
+            apiKey: 'fc-init',
+          }),
+      ],
+      ['interactive', () => stepAuth({ apiKey: 'fc-init' })],
+    ])('replaces and revokes a stored device login (%s)', async (_, run) => {
+      await run();
+
+      expect(store).toEqual({ apiKey: 'fc-init', apiUrl: API_URL });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(REVOKE_URL);
+      expect(formBody(fetchMock.mock.calls[0][1]).token).toBe('fcr_old');
+      expect(getConfig().apiKey).toBe('fc-init');
+      expect(isUsingOAuthLogin()).toBe(false);
+      expect(getPortableApiKey()).toBe('fc-init');
     });
   });
 

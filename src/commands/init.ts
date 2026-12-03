@@ -17,8 +17,7 @@ import {
   persistLogin,
   type LoginResult,
 } from '../utils/auth';
-import { saveCredentials } from '../utils/credentials';
-import { updateConfig, getApiKey } from '../utils/config';
+import { getApiKey, getConfig } from '../utils/config';
 import {
   buildSkillsInstallArgs,
   cleanNpmEnv,
@@ -460,11 +459,16 @@ function installGlobalCli(): boolean {
   }
 }
 
+/** Store an API key like "firecrawl login --api-key", replacing a device login. */
+async function persistApiKey(apiKey: string): Promise<void> {
+  const apiUrl = getConfig().apiUrl || DEFAULT_LOGIN_API_URL;
+  await persistLogin({ apiKey, apiUrl }, apiUrl);
+}
+
 export async function stepAuth(options: InitOptions): Promise<boolean> {
   if (options.apiKey) {
     try {
-      saveCredentials({ apiKey: options.apiKey });
-      updateConfig({ apiKey: options.apiKey });
+      await persistApiKey(options.apiKey);
       console.log(`  ${green}✓${reset} Authenticated with provided API key\n`);
       return true;
     } catch (error) {
@@ -1006,8 +1010,7 @@ async function runNonInteractive(options: InitOptions): Promise<void> {
     if (options.apiKey) {
       console.log(`${stepLabel()} Authenticating with API key...`);
       try {
-        saveCredentials({ apiKey: options.apiKey });
-        updateConfig({ apiKey: options.apiKey });
+        await persistApiKey(options.apiKey);
         console.log(`${green}✓${reset} Authenticated\n`);
       } catch (error) {
         console.error(
