@@ -4,6 +4,7 @@
  */
 
 import { promises as fs } from 'fs';
+import os from 'os';
 import path from 'path';
 import packageJson from '../../package.json';
 import { isAuthenticated } from '../utils/auth';
@@ -179,6 +180,17 @@ function formatNumber(num: number): string {
   return num.toLocaleString('en-US');
 }
 
+// The home cache shares its top level with the CLI's update machinery.
+const HOME_CLI_STATE_ENTRIES = new Set([
+  'auto-update.json',
+  'auto-update-state.json',
+  'auto-update.lock',
+  'auto-update.log',
+  'update-check.json',
+  'skill-update-check.json',
+  'versions',
+]);
+
 /**
  * Check local repo status for .gitignore and .firecrawl
  */
@@ -206,11 +218,17 @@ async function getLocalStatus(cwd: string): Promise<LocalStatus> {
   let firecrawlDirExists = false;
   let firecrawlFileCount = 0;
 
-  async function countFiles(dir: string): Promise<number> {
+  async function countFiles(
+    dir: string,
+    skipHomeState = false
+  ): Promise<number> {
     let count = 0;
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === 'scratchpad') {
+      if (
+        entry.name === 'scratchpad' ||
+        (skipHomeState && HOME_CLI_STATE_ENTRIES.has(entry.name))
+      ) {
         continue;
       }
       const fullPath = path.join(dir, entry.name);
@@ -229,7 +247,11 @@ async function getLocalStatus(cwd: string): Promise<LocalStatus> {
     const stat = await fs.stat(firecrawlDir);
     if (stat.isDirectory()) {
       firecrawlDirExists = true;
-      firecrawlFileCount = await countFiles(firecrawlDir);
+      const home = os.homedir();
+      const isHome =
+        path.relative(cwd, home) === '' ||
+        path.relative(cwd, await fs.realpath(home).catch(() => home)) === '';
+      firecrawlFileCount = await countFiles(firecrawlDir, isHome);
     }
   } catch {
     firecrawlDirExists = false;
