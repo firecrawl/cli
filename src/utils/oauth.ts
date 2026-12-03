@@ -163,7 +163,15 @@ async function refreshLogin(
   if (parsed) {
     const stored = loadCredentials();
     if (stored?.oauth?.refreshToken !== login.refreshToken) {
-      return stored?.oauth?.accessToken ?? parsed.accessToken;
+      await revokeLogin({
+        ...login,
+        refreshToken: parsed.refreshToken ?? login.refreshToken,
+      });
+      if (stored?.oauth?.accessToken) return stored.oauth.accessToken;
+      if (getConfig().oauthLogin) {
+        updateConfig({ apiKey: undefined });
+      }
+      throw new LoginExpiredError();
     }
     const next: StoredOAuthLogin = {
       accessToken: parsed.accessToken,

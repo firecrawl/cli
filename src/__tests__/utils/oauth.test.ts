@@ -254,16 +254,18 @@ describe('device login tokens', () => {
       expect(store!.oauth!.refreshToken).toBe('fcr_other');
     });
 
-    it('keeps a new login that replaced this one during the refresh', async () => {
+    it('keeps a new login that replaced this one during the refresh and revokes the rotated tokens', async () => {
       store!.oauth!.expiresAt = Date.now() - 1;
-      fetchMock.mockImplementationOnce(async () => {
-        store!.oauth = login({
-          accessToken: 'fco_other',
-          refreshToken: 'fcr_other',
-          loginId: 'login-2',
-        });
-        return tokenResponse(1);
-      });
+      fetchMock
+        .mockImplementationOnce(async () => {
+          store!.oauth = login({
+            accessToken: 'fco_other',
+            refreshToken: 'fcr_other',
+            loginId: 'login-2',
+          });
+          return tokenResponse(1);
+        })
+        .mockResolvedValueOnce(new Response('', { status: 200 }));
 
       await expect(getFreshAccessToken()).resolves.toBe('fco_other');
       expect(store!.oauth).toMatchObject({
@@ -271,18 +273,33 @@ describe('device login tokens', () => {
         refreshToken: 'fcr_other',
         loginId: 'login-2',
       });
+      expect(fetchMock.mock.calls[1][0]).toBe(REVOKE_URL);
+      expect(formBody(fetchMock.mock.calls[1][1]).token).toBe('fcr_new1');
     });
 
-    it('keeps an API key stored during the refresh', async () => {
-      store!.oauth!.expiresAt = Date.now() - 1;
-      fetchMock.mockImplementationOnce(async () => {
-        store = { apiKey: 'fc-new', apiUrl: API_URL };
-        return tokenResponse(1);
-      });
+    it.each([
+      ['an API key login', () => ({ apiKey: 'fc-new', apiUrl: API_URL })],
+      ['a logout', () => null],
+    ])(
+      'respects %s during the refresh and revokes the rotated tokens',
+      async (_, replacement) => {
+        store!.oauth!.expiresAt = Date.now() - 1;
+        fetchMock
+          .mockImplementationOnce(async () => {
+            store = replacement();
+            return tokenResponse(1);
+          })
+          .mockResolvedValueOnce(new Response('', { status: 200 }));
 
-      await expect(getFreshAccessToken()).resolves.toBe('fco_new1');
-      expect(store).toEqual({ apiKey: 'fc-new', apiUrl: API_URL });
-    });
+        const error = await getFreshAccessToken().catch((e) => e);
+
+        expect(error).toBeInstanceOf(LoginExpiredError);
+        expect(store).toEqual(replacement());
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock.mock.calls[1][0]).toBe(REVOKE_URL);
+        expect(formBody(fetchMock.mock.calls[1][1]).token).toBe('fcr_new1');
+      }
+    );
 
     it('keeps the login on a transient refresh failure', async () => {
       store!.oauth!.expiresAt = Date.now() - 1;
