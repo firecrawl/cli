@@ -676,12 +676,17 @@ async function stepIntegrations(
       }
       case 'env': {
         console.log(`\n  Pulling API key into .env...`);
+        const { handleEnvPullCommand, DEVICE_LOGIN_HAS_NO_KEY } =
+          await import('./env');
         try {
-          const { handleEnvPullCommand } = await import('./env');
           await handleEnvPullCommand({});
           console.log(`  ${green}✓${reset} .env updated`);
-        } catch {
-          console.error('  Failed to update .env. Run "firecrawl env" later.');
+        } catch (error) {
+          console.error(
+            error instanceof Error && error.message === DEVICE_LOGIN_HAS_NO_KEY
+              ? `  Skipped .env: ${error.message}`
+              : '  Failed to update .env. Run "firecrawl env" later.'
+          );
         }
         break;
       }

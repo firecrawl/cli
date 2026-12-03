@@ -10,6 +10,7 @@ import {
 } from '../../commands/init';
 import { CLI_SKILLS, WORKFLOW_SKILLS } from '../../commands/skills-install';
 import { getCatalogSkills } from '../../utils/skill-catalog';
+import { DEVICE_LOGIN_HAS_NO_KEY } from '../../commands/env';
 
 const cliSkillFlags = `--skill ${CLI_SKILLS.join(' ')}`;
 const workflowSkillFlags = `--skill ${WORKFLOW_SKILLS.join(' ')}`;
@@ -31,12 +32,14 @@ const {
   confirmMock,
   checkboxMock,
   interactiveLoginMock,
+  envPullMock,
 } = vi.hoisted(() => ({
   installMcpMock: vi.fn(),
   getApiKeyMock: vi.fn(),
   confirmMock: vi.fn(),
   checkboxMock: vi.fn(),
   interactiveLoginMock: vi.fn(),
+  envPullMock: vi.fn(),
 }));
 
 vi.mock('child_process', () => ({
@@ -57,6 +60,11 @@ vi.mock('../../commands/skills-native', () => ({
 
 vi.mock('../../commands/setup', () => ({
   installMcp: installMcpMock,
+}));
+
+vi.mock('../../commands/env', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../commands/env')>()),
+  handleEnvPullCommand: envPullMock,
 }));
 
 vi.mock('../../utils/config', async (importOriginal) => ({
@@ -320,6 +328,27 @@ describe('handleInitCommand', () => {
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
       'fc-stored-key'
     );
+  });
+
+  it.each([
+    [DEVICE_LOGIN_HAS_NO_KEY, `  Skipped .env: ${DEVICE_LOGIN_HAS_NO_KEY}`],
+    [
+      'EACCES: permission denied',
+      '  Failed to update .env. Run "firecrawl env" later.',
+    ],
+  ])('explains why the .env step failed: %s', async (reason, expected) => {
+    confirmMock
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false);
+    checkboxMock.mockResolvedValueOnce(['env']);
+    envPullMock.mockRejectedValueOnce(new Error(reason));
+
+    await handleInitCommand({ skipInstall: true, skipAuth: true });
+
+    expect(envPullMock).toHaveBeenCalledWith({});
+    expect(console.error).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledWith(expected);
   });
 });
 
