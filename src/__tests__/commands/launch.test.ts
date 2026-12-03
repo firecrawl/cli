@@ -94,12 +94,15 @@ describe('handleLaunchCommand', () => {
     vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    await handleLaunchCommand('claude', { install: true });
+    try {
+      await handleLaunchCommand('claude', { install: true });
 
-    expect(logSpy.mock.calls.flat().join('\n')).toMatch(
-      /Device logins have no API key to share/
-    );
-    logSpy.mockRestore();
+      expect(logSpy.mock.calls.flat().join('\n')).toMatch(
+        /Device logins have no API key to share/
+      );
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 
   it('supports setup and config as install-mode aliases', async () => {
