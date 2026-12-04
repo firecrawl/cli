@@ -142,7 +142,7 @@ export async function handleLoginCommand(
     const existingApiKey = getApiKey();
     const keep = loadCredentials()?.oauth ? {} : { apiKey: existingApiKey };
     try {
-      saveCredentials({ ...keep, apiUrl });
+      saveCredentials({ apiKey: undefined, ...keep, apiUrl });
       updateConfig({ ...keep, apiUrl });
       console.log('✓ API URL updated successfully!');
     } catch (error) {

@@ -493,6 +493,33 @@ describe('handleLoginCommand', () => {
     });
   });
 
+  it('drops a stored API key beside a device login when only --api-url changes', async () => {
+    const oauth = {
+      accessToken: SECRET_ACCESS_TOKEN,
+      refreshToken: SECRET_REFRESH_TOKEN,
+      expiresAt: Date.now() + 3600_000,
+      webUrl: WEB_HOST,
+    };
+    let stored: credentials.StoredCredentials = {
+      apiKey: 'fc-stale-key',
+      oauth,
+    };
+    vi.mocked(credentials.loadCredentials).mockImplementation(() =>
+      structuredClone(stored)
+    );
+    vi.mocked(credentials.saveCredentials).mockImplementation((next) => {
+      stored = JSON.parse(JSON.stringify({ ...stored, ...next }));
+    });
+
+    try {
+      await handleLoginCommand({ apiUrl: 'http://localhost:3002' });
+    } finally {
+      vi.mocked(credentials.saveCredentials).mockReset();
+    }
+
+    expect(stored).toEqual({ oauth, apiUrl: 'http://localhost:3002' });
+  });
+
   it('keeps a device login when only --api-url changes', async () => {
     vi.mocked(credentials.loadCredentials).mockReturnValue({
       oauth: {
