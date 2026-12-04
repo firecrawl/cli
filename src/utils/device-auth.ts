@@ -651,6 +651,10 @@ export async function requestDeviceCode(
     );
   }
 
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(userCode)) {
+    throw new Error(`${host} returned an invalid device login code.`);
+  }
+
   const verificationUri = validateAuthUrl(rawVerificationUri);
   let verificationUriComplete: string | undefined;
   const rawCompleteUri = readOptionalString(

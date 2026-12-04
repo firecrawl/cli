@@ -267,6 +267,19 @@ describe('requestDeviceCode', () => {
     expect(result.verification_uri_complete).toBeUndefined();
   });
 
+  it.each([
+    ['an escape sequence', 'WDJB\u001b[2JMPFT'],
+    ['a line break', 'WDJB\nVisit https://evil.example'],
+  ])('rejects a user_code with %s', async (_, userCode) => {
+    fetchMock.mockImplementationOnce(
+      jsonResponse(makeDeviceCodeResponse({ user_code: userCode }))
+    );
+
+    await expect(requestDeviceCode(WEB_HOST)).rejects.toThrow(
+      /invalid device login code/
+    );
+  });
+
   it('throws DeviceFlowUnavailableError on 503 temporarily_unavailable and 404', async () => {
     fetchMock.mockImplementationOnce(
       jsonResponse({ error: 'temporarily_unavailable' }, { status: 503 })
