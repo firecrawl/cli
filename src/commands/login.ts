@@ -3,8 +3,12 @@
  * Handles manual API key entry, browser-based login, and RFC 8628 device authorization
  */
 
-import { saveCredentials, getConfigDirectoryPath } from '../utils/credentials';
-import { updateConfig, getApiKey, isUsingOAuthLogin } from '../utils/config';
+import {
+  loadCredentials,
+  saveCredentials,
+  getConfigDirectoryPath,
+} from '../utils/credentials';
+import { updateConfig, getApiKey } from '../utils/config';
 import {
   browserLogin,
   deviceLogin,
@@ -136,7 +140,7 @@ export async function handleLoginCommand(
   // alongside the existing API key rather than starting an interactive login flow.
   if (isCustomUrl && !options.apiKey && !hasExplicitMethod) {
     const existingApiKey = getApiKey();
-    const keep = isUsingOAuthLogin() ? {} : { apiKey: existingApiKey };
+    const keep = loadCredentials()?.oauth ? {} : { apiKey: existingApiKey };
     try {
       saveCredentials({ ...keep, apiUrl });
       updateConfig({ ...keep, apiUrl });

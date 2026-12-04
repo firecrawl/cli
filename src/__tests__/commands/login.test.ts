@@ -470,6 +470,29 @@ describe('handleLoginCommand', () => {
     expect(credentials.saveCredentials).not.toHaveBeenCalled();
   });
 
+  it('does not store FIRECRAWL_API_KEY over a device login when only --api-url changes', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', 'fc-env-key');
+    vi.mocked(credentials.loadCredentials).mockReturnValue({
+      oauth: {
+        accessToken: SECRET_ACCESS_TOKEN,
+        refreshToken: SECRET_REFRESH_TOKEN,
+        expiresAt: Date.now() + 3600_000,
+        webUrl: WEB_HOST,
+      },
+    });
+    config.initializeConfig();
+
+    try {
+      await handleLoginCommand({ apiUrl: 'http://localhost:3002' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect(credentials.saveCredentials).toHaveBeenCalledWith({
+      apiUrl: 'http://localhost:3002',
+    });
+  });
+
   it('keeps a device login when only --api-url changes', async () => {
     vi.mocked(credentials.loadCredentials).mockReturnValue({
       oauth: {
