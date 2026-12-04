@@ -180,7 +180,7 @@ function reclaimStaleGuard(guard: string, staleMs: number): void {
 /**
  * Replace an abandoned lock under a short-lived guard. The lock file never
  * disappears during a takeover, so no other process can slip in meanwhile.
- * The guard holds its owner's token, and only its owner removes it.
+ * The guard holds its owner's token. Only its owner removes a live guard, and a stale one is reclaimed.
  */
 function takeOverStaleLock(
   lockPath: string,
