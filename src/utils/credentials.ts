@@ -146,37 +146,70 @@ function lockAge(lockPath: string): number | undefined {
   }
 }
 
+function isLockStale(lockPath: string, staleMs: number): boolean {
+  const age = lockAge(lockPath);
+  return age !== undefined && age > staleMs;
+}
+
+function isFileStale(file: string, staleMs: number): boolean {
+  return Date.now() - fs.statSync(file).mtimeMs > staleMs;
+}
+
+/**
+ * Remove a guard left behind by a process that died during a takeover. The
+ * guard is moved aside first, so a guard another process created meanwhile is
+ * put back instead of deleted.
+ */
+function reclaimStaleGuard(guard: string, staleMs: number): void {
+  const claimed = `${guard}.stale.${process.pid}.${randomUUID()}`;
+  try {
+    if (!isFileStale(guard, staleMs)) return;
+    fs.renameSync(guard, claimed);
+  } catch {
+    return;
+  }
+  try {
+    if (!isFileStale(claimed, staleMs)) fs.linkSync(claimed, guard);
+  } catch {
+    // Another process created a new guard meanwhile.
+  } finally {
+    fs.rmSync(claimed, { force: true });
+  }
+}
+
 /**
  * Replace an abandoned lock under a short-lived guard. The lock file never
  * disappears during a takeover, so no other process can slip in meanwhile.
+ * The guard holds its owner's token, and only its owner removes it.
  */
 function takeOverStaleLock(
   lockPath: string,
   content: string,
   staleMs: number
 ): boolean {
+  if (!isLockStale(lockPath, staleMs)) return false;
   const guard = `${lockPath}.takeover`;
+  const token = `${process.pid} ${randomUUID()}`;
   try {
-    fs.writeFileSync(guard, '', { flag: 'wx' });
+    fs.writeFileSync(guard, token, { flag: 'wx', mode: 0o600 });
   } catch {
-    try {
-      if (Date.now() - fs.statSync(guard).mtimeMs > staleMs) {
-        fs.rmSync(guard, { force: true });
-      }
-    } catch {
-      // Another process just released the guard.
-    }
+    reclaimStaleGuard(guard, staleMs);
     return false;
   }
   try {
-    const age = lockAge(lockPath);
-    if (age === undefined || age <= staleMs) return false;
+    if (!isLockStale(lockPath, staleMs)) return false;
     writeFileAtomic(lockPath, content);
     return true;
   } catch {
     return false;
   } finally {
-    fs.rmSync(guard, { force: true });
+    try {
+      if (fs.readFileSync(guard, 'utf-8') === token) {
+        fs.rmSync(guard, { force: true });
+      }
+    } catch {
+      // Already reclaimed as stale.
+    }
   }
 }
 

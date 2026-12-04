@@ -15,6 +15,7 @@ import {
   getConfigDirectoryPath,
   loadCredentials,
   saveCredentials,
+  withCredentialsLock,
 } from '../../utils/credentials';
 
 const state = vi.hoisted(() => ({ home: '' }));
@@ -24,6 +25,52 @@ vi.mock('os', async (importOriginal) => {
   return { ...actual, homedir: () => state.home };
 });
 
+/** Runs once right after the file system call on that path. */
+const fsHooks = vi.hoisted(() => ({
+  afterStat: new Map<string, () => void>(),
+  afterRename: new Map<string, () => void>(),
+  created: [] as string[],
+  removed: [] as Array<{ file: string; content: string | null }>,
+}));
+
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>();
+  const runHook = (hooks: Map<string, () => void>, file: fs.PathLike) => {
+    const hook = hooks.get(String(file));
+    hooks.delete(String(file));
+    hook?.();
+  };
+  const overrides = {
+    statSync: ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+      const stats = actual.statSync(file, options);
+      runHook(fsHooks.afterStat, file);
+      return stats;
+    }) as typeof actual.statSync,
+    renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+      actual.renameSync(from, to);
+      runHook(fsHooks.afterRename, to);
+    },
+    writeFileSync: ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      fsHooks.created.push(String(file));
+      return (actual.writeFileSync as (...args: unknown[]) => void)(
+        file,
+        ...rest
+      );
+    }) as typeof actual.writeFileSync,
+    rmSync: (file: fs.PathLike, options?: fs.RmOptions) => {
+      let content: string | null = null;
+      try {
+        content = actual.readFileSync(file, 'utf-8');
+      } catch {
+        // Missing or a directory.
+      }
+      fsHooks.removed.push({ file: String(file), content });
+      actual.rmSync(file, options);
+    },
+  };
+  return { ...actual, ...overrides, default: { ...actual, ...overrides } };
+});
+
 const WEB_HOST = 'https://auth-test.example';
 const TOKEN_URL = `${WEB_HOST}/api/oauth/token`;
 const API_URL = 'https://api.firecrawl.dev';
@@ -31,6 +78,7 @@ const API_URL = 'https://api.firecrawl.dev';
 const credentialsFile = () =>
   path.join(getConfigDirectoryPath(), 'credentials.json');
 const lockFile = () => `${credentialsFile()}.lock`;
+const guardFile = () => `${lockFile()}.takeover`;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function login(overrides: Partial<StoredOAuthLogin> = {}): StoredOAuthLogin {
@@ -108,6 +156,10 @@ describe('credentials on disk', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    fsHooks.afterStat.clear();
+    fsHooks.afterRename.clear();
+    fsHooks.created.length = 0;
+    fsHooks.removed.length = 0;
     fs.rmSync(state.home, { recursive: true, force: true });
   });
 
@@ -242,5 +294,97 @@ describe('credentials on disk', () => {
         'credentials.json',
       ]);
     });
+  });
+
+  describe('lock takeover guard', () => {
+    const LOCK = { staleMs: 1000, waitMs: 300 };
+    const longAgo = () => new Date(Date.now() - 60_000);
+
+    function writeLock(createdAt: number): void {
+      fs.mkdirSync(getConfigDirectoryPath(), { recursive: true });
+      fs.writeFileSync(
+        lockFile(),
+        JSON.stringify({ pid: process.pid + 1, createdAt })
+      );
+    }
+
+    function writeStaleGuard(owner: string): void {
+      fs.writeFileSync(guardFile(), owner);
+      fs.utimesSync(guardFile(), longAgo(), longAgo());
+    }
+
+    const removedGuards = () =>
+      fsHooks.removed
+        .filter(({ file }) => file === guardFile())
+        .map(({ content }) => content);
+
+    const leftovers = () =>
+      fs
+        .readdirSync(getConfigDirectoryPath())
+        .filter((name) => /\.(takeover|stale)/.test(name));
+
+    it('never creates the guard while the lock is healthy', async () => {
+      writeLock(Date.now());
+
+      await expect(
+        withCredentialsLock(async () => 'ran', LOCK)
+      ).rejects.toThrow(/Timed out/);
+      expect(fsHooks.created).not.toContain(guardFile());
+    });
+
+    it('reclaims a stale guard and takes over the lock', async () => {
+      writeLock(Date.now() - 60_000);
+      writeStaleGuard('crashed-owner');
+
+      await expect(
+        withCredentialsLock(async () => 'ran', { ...LOCK, waitMs: 2000 })
+      ).resolves.toBe('ran');
+      expect(removedGuards()).not.toContain('crashed-owner');
+      expect(leftovers()).toEqual([]);
+      expect(fs.existsSync(lockFile())).toBe(false);
+    });
+
+    it('never removes a fresh guard another process created after the staleness check', async () => {
+      writeLock(Date.now() - 60_000);
+      writeStaleGuard('crashed-owner');
+      fsHooks.afterStat.set(guardFile(), () =>
+        fs.writeFileSync(guardFile(), 'live-owner')
+      );
+
+      await expect(
+        withCredentialsLock(async () => 'ran', LOCK)
+      ).rejects.toThrow(/Timed out/);
+      expect(fs.readFileSync(guardFile(), 'utf-8')).toBe('live-owner');
+      expect(removedGuards()).not.toContain('live-owner');
+      expect(leftovers()).toEqual(['credentials.json.lock.takeover']);
+    });
+
+    it('leaves a guard that holds another token when the takeover ends', async () => {
+      writeLock(Date.now() - 60_000);
+      fsHooks.afterRename.set(lockFile(), () =>
+        fs.writeFileSync(guardFile(), 'live-owner')
+      );
+
+      await expect(withCredentialsLock(async () => 'ran', LOCK)).resolves.toBe(
+        'ran'
+      );
+      expect(fs.readFileSync(guardFile(), 'utf-8')).toBe('live-owner');
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'creates the guard with owner-only permissions',
+      async () => {
+        writeLock(Date.now() - 60_000);
+        let mode: number | undefined;
+        fsHooks.afterRename.set(lockFile(), () => {
+          mode = fs.statSync(guardFile()).mode & 0o777;
+        });
+
+        await expect(
+          withCredentialsLock(async () => 'ran', LOCK)
+        ).resolves.toBe('ran');
+        expect(mode).toBe(0o600);
+      }
+    );
   });
 });
