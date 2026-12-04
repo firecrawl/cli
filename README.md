@@ -1129,7 +1129,7 @@ firecrawl login --api-url http://localhost:3002 --api-key fc-xxx
 firecrawl logout
 ```
 
-Device login signs the CLI in with short-lived OAuth tokens instead of an API key. The CLI refreshes them automatically, and `firecrawl logout` revokes them. `FIRECRAWL_API_KEY` and `--api-key` still take precedence. A device login has no API key to hand to other tools: `firecrawl env` fails and asks for an API key, and MCP setup and `launch` configure the keyless MCP endpoint and print a notice.
+Device login signs the CLI in with short-lived OAuth tokens instead of an API key. The CLI refreshes them automatically. `firecrawl logout` asks the server to revoke them, and removes them from this machine even when that request fails. `FIRECRAWL_API_KEY` and `--api-key` still take precedence. A device login has no API key to hand to other tools: `firecrawl env` fails and asks for an API key, and MCP setup and `launch` configure the keyless MCP endpoint and print a notice.
 
 During device login, the CLI sends basic environment metadata (OS, CLI version, Node version, detected dev tools, and machine hostname as a device label) so you can identify the device on the approval screen. Set `FIRECRAWL_NO_TELEMETRY=1` to omit this metadata.
 

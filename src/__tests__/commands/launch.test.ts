@@ -21,10 +21,11 @@ vi.mock('../../commands/setup', () => ({
 
 vi.mock('../../utils/config', () => {
   const getApiKey = vi.fn(() => undefined);
+  const isUsingOAuthLogin = vi.fn(() => false);
   return {
     getApiKey,
-    getPortableApiKey: () => getApiKey(),
-    isUsingOAuthLogin: vi.fn(() => false),
+    isUsingOAuthLogin,
+    getPortableApiKey: () => (isUsingOAuthLogin() ? undefined : getApiKey()),
   };
 });
 
