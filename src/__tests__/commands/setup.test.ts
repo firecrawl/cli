@@ -58,9 +58,9 @@ function expectSkillsInstall(command: string) {
   );
 }
 import { configureWebDefaults } from '../../utils/web-defaults';
-import { getApiKey } from '../../utils/config';
+import { getApiKey, isUsingOAuthLogin } from '../../utils/config';
 import { browserLogin, isAuthenticated } from '../../utils/auth';
-import { saveCredentials } from '../../utils/credentials';
+import { loadCredentials, saveCredentials } from '../../utils/credentials';
 import { getCatalogSkills } from '../../utils/skill-catalog';
 
 vi.mock('../../utils/skill-catalog', () => ({
@@ -84,20 +84,29 @@ vi.mock('../../utils/web-defaults', () => ({
   configureWebDefaults: vi.fn(async () => []),
 }));
 
-vi.mock('../../utils/config', () => ({
-  getApiKey: vi.fn(() => 'fc-test-key'),
-  updateConfig: vi.fn(),
-}));
+vi.mock('../../utils/config', () => {
+  const getApiKey = vi.fn(() => 'fc-test-key');
+  const isUsingOAuthLogin = vi.fn(() => false);
+  return {
+    getApiKey,
+    isUsingOAuthLogin,
+    getPortableApiKey: () => (isUsingOAuthLogin() ? undefined : getApiKey()),
+    updateConfig: vi.fn(),
+  };
+});
 
-vi.mock('../../utils/auth', () => ({
+vi.mock('../../utils/auth', async (importOriginal) => ({
   isAuthenticated: vi.fn(() => true),
   browserLogin: vi.fn(async () => ({
     apiKey: 'fc-browser-key',
     apiUrl: 'https://api.firecrawl.dev',
   })),
+  persistLogin: (await importOriginal<typeof import('../../utils/auth')>())
+    .persistLogin,
 }));
 
 vi.mock('../../utils/credentials', () => ({
+  loadCredentials: vi.fn(() => null),
   saveCredentials: vi.fn(),
 }));
 
@@ -109,7 +118,9 @@ describe('handleSetupCommand', () => {
     vi.clearAllMocks();
     vi.mocked(detectGlobalSkillAgents).mockReturnValue([]);
     vi.mocked(getApiKey).mockReturnValue('fc-test-key');
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(false);
     vi.mocked(isAuthenticated).mockReturnValue(true);
+    vi.mocked(loadCredentials).mockReturnValue(null);
     vi.mocked(browserLogin).mockResolvedValue({
       apiKey: 'fc-browser-key',
       apiUrl: 'https://api.firecrawl.dev',
@@ -353,6 +364,42 @@ describe('handleSetupCommand', () => {
       apiKey: 'fc-browser-key',
       apiUrl: 'https://api.firecrawl.dev',
     });
+  });
+
+  it('replaces and revokes a stored device login when the browser login returns an API key', async () => {
+    vi.mocked(isAuthenticated).mockReturnValue(false);
+    vi.mocked(loadCredentials).mockReturnValue({
+      apiUrl: 'https://api.firecrawl.dev',
+      oauth: {
+        accessToken: 'fco_device',
+        refreshToken: 'fcr_device',
+        expiresAt: Date.now() + 3600_000,
+        webUrl: 'https://auth-test.example',
+      },
+    });
+    const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      await handleSetupCommand('core', { yes: true, browser: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(vi.mocked(saveCredentials).mock.calls[0][0]).toStrictEqual({
+      apiKey: 'fc-browser-key',
+      oauth: undefined,
+      apiUrl: 'https://api.firecrawl.dev',
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe('https://auth-test.example/api/oauth/revoke');
+    expect(new URLSearchParams(init.body as string).get('token')).toBe(
+      'fcr_device'
+    );
   });
 
   it('installs a single catalog skill by exact name', async () => {
@@ -629,6 +676,42 @@ describe('handleSetupCommand', () => {
     );
     expect(vi.mocked(execFileSync).mock.calls.flat(2).join(' ')).not.toContain(
       'fc-test-key'
+    );
+  });
+
+  it('sets up keyless MCP and says why under a device login', async () => {
+    vi.mocked(getApiKey).mockReturnValue('fco_device_access_token');
+    vi.mocked(isUsingOAuthLogin).mockReturnValue(true);
+    const logSpy = vi.spyOn(console, 'log');
+
+    await handleSetupCommand('mcp', {
+      agent: 'claude-code',
+      global: true,
+      yes: true,
+    });
+
+    expect(execFileSync).toHaveBeenCalledWith(
+      'npx',
+      [
+        '-y',
+        'add-mcp@1.14.0',
+        'https://mcp.firecrawl.dev/v2/mcp',
+        '--name',
+        'firecrawl',
+        '--transport',
+        'http',
+        '--global',
+        '--agent',
+        'claude-code',
+        '--yes',
+      ],
+      expect.objectContaining({ stdio: 'inherit' })
+    );
+    expect(JSON.stringify(vi.mocked(execFileSync).mock.calls)).not.toContain(
+      'fco_device_access_token'
+    );
+    expect(logSpy.mock.calls.flat().join('\n')).toMatch(
+      /Device logins have no API key to share/
     );
   });
 

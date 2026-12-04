@@ -4,7 +4,8 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import { installMcp, installSkillsForAgent } from './setup';
 import { ALL_SKILL_REPOS } from './skills-install';
-import { getApiKey } from '../utils/config';
+import { getPortableApiKey, isUsingOAuthLogin } from '../utils/config';
+import { DEVICE_LOGIN_KEYLESS_NOTICE } from '../utils/oauth';
 import { promptInput } from '../utils/prompt';
 
 export interface LaunchOptions {
@@ -245,7 +246,10 @@ export async function handleLaunchCommand(
   const installOnly = Boolean(
     options.config || options.install || options.setup
   );
-  const apiKey = options.keyless ? undefined : getApiKey();
+  const apiKey = options.keyless ? undefined : getPortableApiKey();
+  if (!options.keyless && !apiKey && isUsingOAuthLogin()) {
+    console.log(DEVICE_LOGIN_KEYLESS_NOTICE);
+  }
   const runtimeEnv =
     !installOnly && apiKey && process.env.FIRECRAWL_API_KEY !== apiKey
       ? { ...process.env, FIRECRAWL_API_KEY: apiKey }

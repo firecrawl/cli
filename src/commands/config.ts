@@ -4,14 +4,17 @@
  */
 
 import { loadCredentials, getConfigDirectoryPath } from '../utils/credentials';
-import { getConfig } from '../utils/config';
+import { getApiKey, getConfig, isUsingOAuthLogin } from '../utils/config';
 import { isAuthenticated, ensureAuthenticated } from '../utils/auth';
 
 export interface ConfigureOptions {
   apiKey?: string;
   apiUrl?: string;
   webUrl?: string;
-  method?: 'browser' | 'manual';
+  method?: 'browser' | 'device' | 'manual' | string;
+  device?: boolean;
+  browser?: boolean;
+  noBrowser?: boolean;
 }
 
 /**
@@ -19,7 +22,13 @@ export interface ConfigureOptions {
  */
 export async function configure(options: ConfigureOptions = {}): Promise<void> {
   // If not authenticated, trigger the login flow
-  if (!isAuthenticated() || options.apiKey || options.method) {
+  if (
+    !isAuthenticated() ||
+    options.apiKey ||
+    options.method ||
+    options.device ||
+    options.browser === true
+  ) {
     // Import handleLoginCommand to avoid circular dependency
     const { handleLoginCommand } = await import('./login');
     await handleLoginCommand({
@@ -27,6 +36,9 @@ export async function configure(options: ConfigureOptions = {}): Promise<void> {
       apiUrl: options.apiUrl,
       webUrl: options.webUrl,
       method: options.method,
+      device: options.device,
+      browser: options.browser,
+      noBrowser: options.noBrowser,
     });
     return;
   }
@@ -50,12 +62,17 @@ export async function viewConfig(): Promise<void> {
   console.log('└─────────────────────────────────────────┘\n');
 
   if (isAuthenticated()) {
-    const maskedKey = credentials?.apiKey
-      ? `${credentials.apiKey.substring(0, 6)}...${credentials.apiKey.slice(-4)}`
+    const apiKey = getApiKey();
+    const maskedKey = apiKey
+      ? `${apiKey.substring(0, 6)}...${apiKey.slice(-4)}`
       : 'Not set';
 
     console.log('Status: ✓ Authenticated\n');
-    console.log(`API Key:  ${maskedKey}`);
+    if (isUsingOAuthLogin() && credentials?.oauth) {
+      console.log(`Login:    device login (${credentials.oauth.webUrl})`);
+    } else {
+      console.log(`API Key:  ${maskedKey}`);
+    }
     console.log(`API URL:  ${config.apiUrl || 'https://api.firecrawl.dev'}`);
     console.log(`Config:   ${getConfigDirectoryPath()}`);
     console.log('\nCommands:');

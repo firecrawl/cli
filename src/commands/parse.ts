@@ -16,6 +16,7 @@ import { getConfig, validateConfig } from '../utils/config';
 import { getCliOrigin } from '../utils/agent-origin';
 import { handleScrapeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
 
@@ -185,7 +186,7 @@ export async function executeParse(
   const requestStartTime = Date.now();
 
   try {
-    const response = await fetch(`${apiUrl}/v2/parse`, {
+    const response = await apiFetch(`${apiUrl}/v2/parse`, {
       method: 'POST',
       // Multipart options are parsed after auth, so the header carries the
       // CLI origin to the keyless check.

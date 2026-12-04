@@ -4,7 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { Command, Option } from 'commander';
 import { type AlexandriaCall } from 'firecrawl';
 import { getClient } from '../utils/client';
-import { getApiKey, LOGIN_GUIDANCE } from '../utils/config';
+import {
+  getApiKey,
+  getCredentialIdentity,
+  LOGIN_GUIDANCE,
+} from '../utils/config';
 import { writeOutput } from '../utils/output';
 import { withoutResultPrices } from '../utils/alexandria-prices';
 import {
@@ -241,7 +245,7 @@ export async function requestAlexandria(
           ROUTER_CAPABILITIES.has(item.capability))
     );
     const refs = recordFeedbackTokens(
-      feedbackTokenScope(getApiKey(options.apiKey)),
+      feedbackTokenScope(getCredentialIdentity(options.apiKey)),
       tokened.map((item: any) => item.feedbackToken as string)
     );
     if (options.showReceipt !== false)
