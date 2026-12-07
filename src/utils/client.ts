@@ -9,12 +9,14 @@ import {
   getConfig,
   getApiKey,
   isCustomApiUrl,
+  isUsingOAuthLogin,
   validateConfig,
   updateConfig,
   type GlobalConfig,
 } from './config';
 import { getCliOrigin } from './agent-origin';
 import { integrationHeaders, withIntegrationHeader } from './integration';
+import { withOAuthRefresh } from './oauth';
 
 // SDK versions without an origin option ignore it, so the request origin
 // reaches the API only once the SDK supports it.
@@ -99,6 +101,12 @@ export async function keyedGet(app: Firecrawl, path: string): Promise<any> {
   }
 }
 
+function withAuth(client: Firecrawl, apiKey: string | undefined): Firecrawl {
+  return apiKey && isUsingOAuthLogin(apiKey)
+    ? withOAuthRefresh(client)
+    : client;
+}
+
 /**
  * Get or create the Firecrawl client instance
  * Uses global configuration if available, otherwise creates with provided options
@@ -154,7 +162,10 @@ export function getClient(
       origin: getCliOrigin(),
     };
 
-    return withIntegrationHeader(new Firecrawl(clientOptions));
+    return withAuth(
+      withIntegrationHeader(new Firecrawl(clientOptions)),
+      normalizedApiKey
+    );
   }
 
   // Return singleton instance or create one
@@ -171,7 +182,10 @@ export function getClient(
       origin: getCliOrigin(),
     };
 
-    clientInstance = withIntegrationHeader(new Firecrawl(clientOptions));
+    clientInstance = withAuth(
+      withIntegrationHeader(new Firecrawl(clientOptions)),
+      config.apiKey
+    );
   }
 
   return clientInstance;

@@ -13,6 +13,39 @@ import { compareVersions } from '../../utils/npm-registry';
 import { hasFirecrawlMcpEntry } from '../../utils/agents';
 import { runChecks, runSupportAsk } from '../../commands/doctor';
 import { initializeConfig, resetConfig } from '../../utils/config';
+import { loadCredentials } from '../../utils/credentials';
+
+vi.mock('../../utils/credentials', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../utils/credentials')
+  >('../../utils/credentials');
+  return {
+    ...actual,
+    loadCredentials: vi.fn(() => null),
+    saveCredentials: vi.fn(),
+  };
+});
+
+const DEVICE_ACCESS_TOKEN = 'fco_device_access_wxyz';
+
+/** Sign in with a stored device login instead of an API key. */
+function useDeviceLogin(): void {
+  vi.stubEnv('FIRECRAWL_API_KEY', '');
+  vi.mocked(loadCredentials).mockReturnValue({
+    oauth: {
+      accessToken: DEVICE_ACCESS_TOKEN,
+      refreshToken: 'fcr_device_refresh',
+      expiresAt: Date.now() + 3_600_000,
+      webUrl: 'https://www.firecrawl.dev',
+    },
+  });
+  initializeConfig({ apiUrl: 'https://api.firecrawl.dev' });
+}
+
+function signOutDeviceLogin(): void {
+  vi.mocked(loadCredentials).mockReturnValue(null);
+  vi.unstubAllEnvs();
+}
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch as unknown as typeof fetch;
@@ -221,6 +254,20 @@ describe('runChecks', () => {
     expect(checkByName(checks, 'API Key').message).toBe('fc-...flag (flag)');
   });
 
+  it('names a device login instead of masking its access token', async () => {
+    useDeviceLogin();
+    stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });
+    try {
+      const { checks } = await runChecks({});
+      expect(checkByName(checks, 'API Key').message).toBe(
+        'device login (stored)'
+      );
+      expect(checkByName(checks, 'API Key Validity').status).toBe('pass');
+    } finally {
+      signOutDeviceLogin();
+    }
+  });
+
   it('warns on outdated CLI version', async () => {
     initializeConfig({
       apiKey: 'fc-test',
@@ -332,6 +379,20 @@ describe('runChecks', () => {
     expect(checkByName(checks, 'Local .env').status).toBe('warn');
   });
 
+  it('does not compare a .env key with a device login access token', async () => {
+    useDeviceLogin();
+    fs.writeFileSync(path.join(tmpCwd, '.env'), 'FIRECRAWL_API_KEY=fc-local\n');
+    stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });
+    try {
+      const { checks } = await runChecks({});
+      const localEnv = checkByName(checks, 'Local .env');
+      expect(localEnv.status).toBe('pass');
+      expect(localEnv.fix).toBeUndefined();
+    } finally {
+      signOutDeviceLogin();
+    }
+  });
+
   it('warns on custom (non-default) API URL', async () => {
     initializeConfig({ apiKey: 'fc-test', apiUrl: 'http://localhost:3002' });
     stubFetch({ credits: { remainingCredits: 500, planCredits: 1000 } });
@@ -438,6 +499,67 @@ describe('runSupportAsk', () => {
       vi.unstubAllEnvs();
     }
     expect(mockFetch.mock.calls[0][1].headers['X-Integration']).toBe('hermes');
+  });
+
+  it('tells a device login to use an API key when support Ask answers 401', async () => {
+    useDeviceLogin();
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('/api/oauth/token')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              access_token: 'fco_device_access_next',
+              refresh_token: 'fcr_device_refresh_next',
+              expires_in: 3600,
+            }),
+        };
+      }
+      return {
+        ok: false,
+        status: 401,
+        json: async () => {
+          throw new SyntaxError('not JSON');
+        },
+      };
+    });
+
+    try {
+      const exitCode = await runSupportAsk({ jobId });
+      expect(exitCode).toBe(1);
+      const errors = vi
+        .mocked(console.error)
+        .mock.calls.map((args) => args.join(' '));
+      expect(errors.some((line) => line.includes('HTTP 401'))).toBe(true);
+      expect(errors.some((line) => line.includes('FIRECRAWL_API_KEY'))).toBe(
+        true
+      );
+    } finally {
+      signOutDeviceLogin();
+    }
+  });
+
+  it('shows only the error when an API key gets 401 from support Ask', async () => {
+    initializeConfig({
+      apiKey: 'fc-test',
+      apiUrl: 'https://api.firecrawl.dev',
+    });
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'Unauthorized' }),
+    });
+
+    const exitCode = await runSupportAsk({ jobId });
+
+    expect(exitCode).toBe(1);
+    const errors = vi
+      .mocked(console.error)
+      .mock.calls.map((args) => args.join(' '));
+    expect(errors.some((line) => line.includes('FIRECRAWL_API_KEY'))).toBe(
+      false
+    );
   });
 
   it('does not call support Ask without an API key', async () => {

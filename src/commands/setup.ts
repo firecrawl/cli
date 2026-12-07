@@ -25,10 +25,10 @@ import {
 } from 'jsonc-parser';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { getApiKey, updateConfig } from '../utils/config';
-import { browserLogin, isAuthenticated } from '../utils/auth';
+import { getPortableApiKey, isUsingOAuthLogin } from '../utils/config';
+import { DEVICE_LOGIN_KEYLESS_NOTICE } from '../utils/oauth';
+import { browserLogin, isAuthenticated, persistLogin } from '../utils/auth';
 import { promptInput } from '../utils/prompt';
-import { saveCredentials } from '../utils/credentials';
 import { getCatalogSkills } from '../utils/skill-catalog';
 import { rememberSkillInstall } from '../utils/skill-update-notice';
 import {
@@ -451,8 +451,7 @@ async function offerSkillsAuth(options: SetupOptions): Promise<void> {
 
   try {
     const result = await browserLogin();
-    saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-    updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
+    await persistLogin(result, result.apiUrl);
     const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
     console.log(`${green}✓${reset} Authenticated${teamSuffix}`);
   } catch (error) {
@@ -733,7 +732,10 @@ export async function installMcp(
     throw new Error('Choose either --global or --project, not both.');
   }
 
-  const apiKey = options.keyless ? undefined : getApiKey();
+  const apiKey = options.keyless ? undefined : getPortableApiKey();
+  if (!options.keyless && !apiKey && !options.quiet && isUsingOAuthLogin()) {
+    console.log(DEVICE_LOGIN_KEYLESS_NOTICE);
+  }
   const resolvedAgent = resolveMcpAgent(options.agent);
   if (resolvedAgent.kind === 'all-launchers' && options.project && apiKey) {
     throw new Error(
@@ -807,7 +809,7 @@ async function installAllMcpLaunchers(
   options: SetupOptions,
   runtimeEnv: NodeJS.ProcessEnv
 ): Promise<void> {
-  const apiKey = options.keyless ? undefined : getApiKey();
+  const apiKey = options.keyless ? undefined : getPortableApiKey();
   const clients = [
     ...Object.entries(ADD_MCP_LAUNCH_AGENTS).map(([agent, label]) => ({
       label,
@@ -885,7 +887,7 @@ async function installAddMcp(
   runtimeEnv: NodeJS.ProcessEnv
 ): Promise<void> {
   const mcpUrl = firecrawlHostedMcpUrl();
-  const apiKey = options.keyless ? undefined : getApiKey();
+  const apiKey = options.keyless ? undefined : getPortableApiKey();
   // Codex has no Authorization template in environmentHeaderForAgent. Its
   // native bearer-token option is the verified env indirection, so this must
   // remain before the generic firecrawlMcpHeaders path.
@@ -995,7 +997,7 @@ function firecrawlMcpConfig(
     url: firecrawlHostedMcpUrl(),
     headers: firecrawlMcpHeaders(
       agent,
-      keyless ? undefined : getApiKey(),
+      keyless ? undefined : getPortableApiKey(),
       runtimeEnv
     ),
   };
