@@ -779,7 +779,7 @@ export async function pollDeviceToken(
     };
   }
 
-  if (response.status === 503) {
+  if (response.status === 503 && errorCode === 'temporarily_unavailable') {
     return {
       status: 'unavailable',
       httpStatus: 503,

@@ -389,7 +389,7 @@ describe('pollDeviceToken', () => {
       [400, { error: 'invalid_request' }, 'protocol_error'],
       [400, { error: 'unsupported_grant_type' }, 'protocol_error'],
       [503, { error: 'temporarily_unavailable' }, 'unavailable'],
-      [503, {}, 'unavailable'],
+      [503, {}, 'transient_error'],
       [500, { error: 'server_error' }, 'transient_error'],
     ];
 
@@ -400,7 +400,7 @@ describe('pollDeviceToken', () => {
     }
   });
 
-  it('classifies empty or non-JSON 503 token responses as unavailable', async () => {
+  it('classifies an empty or non-JSON 503 token response as transient', async () => {
     fetchMock.mockImplementationOnce(
       async () =>
         new Response('Service Unavailable', {
@@ -409,7 +409,7 @@ describe('pollDeviceToken', () => {
         })
     );
     const result = await pollDeviceToken(WEB_HOST, SECRET_DEVICE_CODE);
-    expect(result).toMatchObject({ status: 'unavailable', httpStatus: 503 });
+    expect(result).toMatchObject({ status: 'transient_error' });
   });
 
   it('enforces timeout and abort cancellation while reading a stalled response body', async () => {
@@ -650,6 +650,30 @@ describe('waitForDeviceAuth polling state machine', () => {
 
     // t=5s (fail #1 -> wait 5s) -> t=10s (fail #2 -> wait 10s) -> t=20s (success)
     expect(pollTimes).toEqual([5000, 10000, 20000]);
+  });
+
+  it('retries a 503 without temporarily_unavailable and keeps the device code', async () => {
+    const pollTimes: number[] = [];
+    const start = Date.now();
+    fetchMock
+      .mockImplementationOnce(async () => {
+        pollTimes.push(Date.now() - start);
+        return new Response('Service Unavailable', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain' },
+        });
+      })
+      .mockImplementationOnce(async () => {
+        pollTimes.push(Date.now() - start);
+        return jsonResponse(TOKEN_BODY)();
+      });
+
+    const pending = waitForDeviceAuth(WEB_HOST, makeDeviceCodeResponse());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(pending).resolves.toMatchObject({
+      accessToken: SECRET_ACCESS_TOKEN,
+    });
+    expect(pollTimes).toEqual([5000, 10000]);
   });
 
   it('fails cleanly after bounded consecutive 500 errors', async () => {
