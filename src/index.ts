@@ -1166,7 +1166,7 @@ function createSearchCommand(): Command {
     )
     .option(
       '--sources <sources>',
-      'Comma-separated sources: web, images, news, alexandria (default: web; with an API key, alexandria is always added)'
+      'Comma-separated sources: web, images, news, alexandria (default: web; with an API key, alexandria is added unless --scrape is used without explicitly requesting it)'
     )
     .option(
       '--categories <categories>',
