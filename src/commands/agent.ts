@@ -22,6 +22,7 @@ import type {
   PendingApproval,
 } from 'firecrawl';
 import { getClient } from '../utils/client';
+import { isUsingOAuthLogin } from '../utils/config';
 import { isJobId } from '../utils/job';
 import { writeOutput } from '../utils/output';
 import { createSpinner } from '../utils/spinner';
@@ -84,6 +85,25 @@ function normalizeAgentStatus(status: AgentStatusFromApi): AgentStatus {
 }
 
 const CREDIT_LIMIT_REACHED = 'credit_limit_reached';
+
+const DEVICE_LOGIN_AGENT_HINT =
+  'Agent runs are not available with a device login yet. Set FIRECRAWL_API_KEY or pass --api-key with a key from https://www.firecrawl.dev/app/api-keys.';
+
+/**
+ * Error for an agent run the API refused to start. When agent runs are not
+ * available for the credential, the API answers 503 with an error naming the
+ * credential, so a device login gets a hint to use an API key. Any other 503
+ * is shown as is.
+ */
+function startFailureMessage(error: unknown, apiKey?: string): string {
+  const message = extractErrorMessage(error);
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 503 &&
+    /\bcredential\b/i.test(message) &&
+    isUsingOAuthLogin(apiKey)
+    ? `${message}\n${DEVICE_LOGIN_AGENT_HINT}`
+    : message;
+}
 
 /**
  * Read the incomplete-result fields from a status response or thread run.
@@ -353,7 +373,7 @@ export async function executeAgent(
         spinner.fail('Failed to start agent');
         return {
           success: false,
-          error: extractErrorMessage(error),
+          error: startFailureMessage(error, options.apiKey),
         };
       }
       const jobId = response.id;
@@ -426,7 +446,7 @@ export async function executeAgent(
       spinner.fail('Failed to start agent');
       return {
         success: false,
-        error: extractErrorMessage(error),
+        error: startFailureMessage(error, options.apiKey),
       };
     }
 

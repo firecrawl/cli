@@ -12,7 +12,12 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import packageJson from '../../package.json';
-import { getConfig, isCustomApiUrl, LOGIN_GUIDANCE } from '../utils/config';
+import {
+  getConfig,
+  isCustomApiUrl,
+  isUsingOAuthLogin,
+  LOGIN_GUIDANCE,
+} from '../utils/config';
 import { isJobId } from '../utils/job';
 import { detectAgents, type AgentDetection } from '../utils/agents';
 import { compareVersions, getLatestVersion } from '../utils/npm-registry';
@@ -20,6 +25,7 @@ import { updateHint } from '../utils/auto-update';
 import { detectInstallChannel } from '../utils/install-channel';
 import { getAuthSource, type AuthSource } from './status';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch, LoginExpiredError } from '../utils/oauth';
 import {
   bold,
   dim,
@@ -67,6 +73,9 @@ function statusIcon(status: CheckStatus): string {
   }
 }
 
+const DEVICE_LOGIN_SUPPORT_HINT =
+  'Run diagnosis is not available with a device login yet. Set FIRECRAWL_API_KEY or pass --api-key with a key from https://www.firecrawl.dev/app/api-keys.';
+
 function maskApiKey(key: string): string {
   if (!key) return '';
   const tail = key.slice(-4);
@@ -108,7 +117,7 @@ async function pingCreditUsage(
   const url = `${trimApiUrl(apiUrl)}/v2/team/credit-usage`;
   const start = Date.now();
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -125,6 +134,9 @@ async function pingCreditUsage(
     }
     return { status: response.status, durationMs, body };
   } catch (error) {
+    if (error instanceof LoginExpiredError) {
+      return { status: 401, durationMs: Date.now() - start };
+    }
     return {
       status: 0,
       durationMs: Date.now() - start,
@@ -144,7 +156,7 @@ async function fetchQueueStatus(
 }> {
   const url = `${trimApiUrl(apiUrl)}/v2/team/queue-status`;
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -322,7 +334,7 @@ function checkApiKey(
   return {
     name: 'API Key',
     status: 'pass',
-    message: `${maskApiKey(apiKey)} (${authSourceLabel(source)})`,
+    message: `${isUsingOAuthLogin(apiKey) ? 'device login' : maskApiKey(apiKey)} (${authSourceLabel(source)})`,
   };
 }
 
@@ -625,7 +637,7 @@ export async function runChecks(options: DoctorOptions = {}): Promise<{
           status: 'fail' as const,
           message: 'not checked',
         },
-    checkLocalEnv(local, apiKey),
+    checkLocalEnv(local, isUsingOAuthLogin(apiKey) ? undefined : apiKey),
     checkGitignore(local),
     checkAgents(agents),
     checkMcp(agents),
@@ -687,7 +699,7 @@ export async function runSupportAsk(options: DoctorOptions): Promise<number> {
   const url = `${trimApiUrl(apiUrl)}/v2/support/ask`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await apiFetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -718,6 +730,9 @@ export async function runSupportAsk(options: DoctorOptions): Promise<number> {
         ? String((body as { error: unknown }).error)
         : `HTTP ${response.status}`;
     console.error(`${red}Error:${reset} ${detail}`);
+    if (response.status === 401 && isUsingOAuthLogin(apiKey)) {
+      console.error(DEVICE_LOGIN_SUPPORT_HINT);
+    }
     return 1;
   }
 

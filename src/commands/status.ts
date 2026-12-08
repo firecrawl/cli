@@ -11,6 +11,7 @@ import { getConfig, validateConfig } from '../utils/config';
 import { loadCredentials } from '../utils/credentials';
 import { isSearchFeedbackDisabledLocally } from './search-feedback';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch, LoginExpiredError } from '../utils/oauth';
 import { bold, dim, green, orange, red, reset } from '../utils/terminal';
 
 export type AuthSource = 'env' | 'stored' | 'none';
@@ -64,7 +65,7 @@ export function getAuthSource(): AuthSource {
     return 'env';
   }
   const stored = loadCredentials();
-  if (stored?.apiKey) {
+  if (stored?.apiKey || stored?.oauth) {
     return 'stored';
   }
   return 'none';
@@ -78,7 +79,7 @@ async function fetchQueueStatus(
   apiUrl: string
 ): Promise<QueueStatusResponse> {
   const url = `${apiUrl.replace(/\/$/, '')}/v2/team/queue-status`;
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -105,7 +106,7 @@ async function fetchCreditUsage(
   apiUrl: string
 ): Promise<CreditUsageResponse> {
   const url = `${apiUrl.replace(/\/$/, '')}/v2/team/credit-usage`;
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -166,6 +167,10 @@ export async function getStatus(): Promise<StatusResult> {
       };
     }
   } catch (error: any) {
+    if (error instanceof LoginExpiredError) {
+      result.authenticated = false;
+      result.authSource = getAuthSource();
+    }
     result.error = error?.message || 'Failed to fetch status';
   }
 

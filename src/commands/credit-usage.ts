@@ -7,6 +7,7 @@ import * as path from 'path';
 import { getConfig, validateConfig } from '../utils/config';
 import { getClient } from '../utils/client';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 export interface CreditUsageResult {
   success: boolean;
@@ -54,7 +55,7 @@ export async function executeCreditUsage(
 
     // Make the API call to /v2/team/credit-usage
     const url = `${apiUrl.replace(/\/$/, '')}/v2/team/credit-usage`;
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
