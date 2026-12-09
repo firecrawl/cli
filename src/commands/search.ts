@@ -342,6 +342,9 @@ function formatSearchReadable(
       if (item.attribution) {
         lines.push(`  Attribution: ${item.attribution}`);
       }
+      if (item.data && Object.keys(item.data).length > 0) {
+        lines.push(`  Data: ${clipPassage(JSON.stringify(item.data))}`);
+      }
       lines.push('');
     }
   }
@@ -409,7 +412,8 @@ export async function handleSearchCommand(
     (result.data.web && result.data.web.length > 0) ||
     (result.data.images && result.data.images.length > 0) ||
     (result.data.news && result.data.news.length > 0) ||
-    (result.data.developer && result.data.developer.length > 0);
+    (result.data.developer && result.data.developer.length > 0) ||
+    (result.data.additionalResults && result.data.additionalResults.length > 0);
 
   if (!hasResults && !(result.data.tools && (options.json || options.pretty))) {
     console.log('No results found.');

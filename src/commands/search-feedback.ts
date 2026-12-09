@@ -558,7 +558,14 @@ export function parseAdditionalResultsFeedbackArg(
   raw: string | undefined
 ): AdditionalResultFeedbackInput[] | undefined {
   if (!raw || !raw.trim()) return undefined;
-  const parsed = JSON.parse(raw.trim());
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch {
+    throw new Error(
+      '--additional-results-feedback must be valid JSON array of {index, helpful, reason?}'
+    );
+  }
   if (!Array.isArray(parsed)) {
     throw new Error(
       '--additional-results-feedback must be a JSON array of {index, helpful, reason?}'
@@ -572,7 +579,8 @@ export function parseAdditionalResultsFeedbackArg(
         'Each --additional-results-feedback entry must be an object with index and helpful'
       );
     }
-    const index = Number((item as Record<string, unknown>).index);
+    const rawIndex = (item as Record<string, unknown>).index;
+    const index = typeof rawIndex === 'number' ? rawIndex : NaN;
     const helpful = (item as Record<string, unknown>).helpful;
     const reason = (item as Record<string, unknown>).reason;
     if (
