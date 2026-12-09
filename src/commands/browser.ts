@@ -176,12 +176,14 @@ function isSessionExpiredError(error: unknown): boolean {
   if (code === 'INTERACT_DISABLED' || code === 'SAFE_MODE_BLOCKED') {
     return false;
   }
-  const sessionGone = /destroyed|expired|not found|gone|session.*closed/i.test(
-    msg
-  );
-  if (status === 403) return /^forbidden\.?$/.test(msg.trim()) || sessionGone;
+  if (status === 403) {
+    return (
+      /^forbidden\.?$/.test(msg.trim()) ||
+      /destroyed|expired|session.*closed/.test(msg)
+    );
+  }
   if (status === 410 || status === 404) return true;
-  return sessionGone;
+  return /destroyed|expired|not found|gone|session.*closed/i.test(msg);
 }
 
 /**

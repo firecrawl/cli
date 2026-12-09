@@ -327,11 +327,15 @@ describe('Browser Commands', () => {
   const safeModeUncoded = Object.assign(new Error(safeModeBlocked.message), {
     status: 403,
   });
+  const notFoundRefusal = Object.assign(new Error('Profile not found.'), {
+    status: 403,
+  });
 
   it.each([
     ['an INTERACT_DISABLED', interactDisabled],
     ['a SAFE_MODE_BLOCKED', safeModeBlocked],
     ['an uncoded Safe Mode', safeModeUncoded],
+    ['a "not found"', notFoundRefusal],
   ])(
     'execute prints the API message for %s 403, not session expired',
     async (_name, refusal) => {
@@ -354,6 +358,7 @@ describe('Browser Commands', () => {
     ['an INTERACT_DISABLED', interactDisabled],
     ['a SAFE_MODE_BLOCKED', safeModeBlocked],
     ['an uncoded Safe Mode', safeModeUncoded],
+    ['a "not found"', notFoundRefusal],
   ])('quick execute does not relaunch on %s 403', async (_name, refusal) => {
     const { clearBrowserSession } = await import('../../utils/browser-session');
     mockClient.browserExecute.mockRejectedValueOnce(refusal);

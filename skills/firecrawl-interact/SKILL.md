@@ -11,7 +11,7 @@ allowed-tools:
 
 Interact with scraped pages in a live browser session. Scrape a page first, then use natural language prompts or code to click, fill forms, navigate, and extract data. For web searches, use `search` — interact is for acting on a specific page.
 
-If `firecrawl interact` (or an Interact tool) returns a 403 saying Interact is disabled for your organization, tell the user and stop. Do not retry, and do not switch to `firecrawl browser`, scrape actions or saved profiles instead.
+If `firecrawl interact` (or an Interact tool) returns a 403 saying Interact is disabled or Safe Mode is enabled for your organization, tell the user and stop. Do not retry, and do not switch to `firecrawl browser`, scrape actions or saved profiles instead.
 
 ## Quick start
 
@@ -59,7 +59,7 @@ Read-only reconnect (no writes to profile state):
 firecrawl scrape "https://app.example.com" --profile my-app --no-save-changes
 ```
 
-If a `--profile` scrape returns a 403 saying Interact is disabled for your organization, saved profiles are off for this organization: tell the user and stop. Do not retry, and do not switch to `firecrawl browser` or scrape actions instead.
+If a `--profile` scrape returns a 403 saying Interact is disabled or Safe Mode is enabled for your organization, saved profiles are off for this organization: tell the user and stop. Do not retry, and do not switch to `firecrawl browser` or scrape actions instead.
 
 ## Tips
 
