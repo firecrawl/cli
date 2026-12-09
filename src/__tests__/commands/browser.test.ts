@@ -312,6 +312,61 @@ describe('Browser Commands', () => {
     expect(mockClient.browserExecute).toHaveBeenCalledTimes(2);
   });
 
+  const interactDisabled = Object.assign(
+    new Error(
+      'Interact is disabled for your organization: interactive browser sessions and saved browser profiles are not allowed. An organization admin can change this under Enterprise Controls in the Firecrawl dashboard.'
+    ),
+    { status: 403, code: 'INTERACT_DISABLED' }
+  );
+  const safeModeBlocked = Object.assign(
+    new Error(
+      'Safe Mode is enabled for your organization, which does not support interactive browser sessions.'
+    ),
+    { status: 403, code: 'SAFE_MODE_BLOCKED' }
+  );
+  const safeModeUncoded = Object.assign(new Error(safeModeBlocked.message), {
+    status: 403,
+  });
+
+  it.each([
+    ['an INTERACT_DISABLED', interactDisabled],
+    ['a SAFE_MODE_BLOCKED', safeModeBlocked],
+    ['an uncoded Safe Mode', safeModeUncoded],
+  ])(
+    'execute prints the API message for %s 403, not session expired',
+    async (_name, refusal) => {
+      const { clearBrowserSession } =
+        await import('../../utils/browser-session');
+      mockClient.browserExecute.mockRejectedValueOnce(refusal);
+
+      await handleBrowserExecute({ code: 'agent-browser snapshot' });
+
+      expect(mockConsoleError).toHaveBeenCalledWith('Error:', refusal.message);
+      expect(mockConsoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining('has expired')
+      );
+      expect(clearBrowserSession).not.toHaveBeenCalled();
+      expect(mockExit).toHaveBeenCalledWith(1);
+    }
+  );
+
+  it.each([
+    ['an INTERACT_DISABLED', interactDisabled],
+    ['a SAFE_MODE_BLOCKED', safeModeBlocked],
+    ['an uncoded Safe Mode', safeModeUncoded],
+  ])('quick execute does not relaunch on %s 403', async (_name, refusal) => {
+    const { clearBrowserSession } = await import('../../utils/browser-session');
+    mockClient.browserExecute.mockRejectedValueOnce(refusal);
+
+    await handleBrowserQuickExecute({ code: 'open https://example.com' });
+
+    expect(mockClient.browser).not.toHaveBeenCalled();
+    expect(mockClient.browserExecute).toHaveBeenCalledTimes(1);
+    expect(clearBrowserSession).not.toHaveBeenCalled();
+    expect(mockConsoleError).toHaveBeenCalledWith('Error:', refusal.message);
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
   it('quick execute exits on non-session errors without retry', async () => {
     mockClient.browserExecute.mockRejectedValueOnce(
       new Error('Network timeout')

@@ -164,15 +164,24 @@ export function executeBashLocally(
 
 /**
  * Detect if an error indicates an expired or destroyed browser session.
+ * A 403 counts only as the bare "Forbidden" for a session this key does not
+ * own; any other 403, such as an organization refusal, is not a session error.
  */
 function isSessionExpiredError(error: unknown): boolean {
   const msg =
     error instanceof Error
       ? error.message.toLowerCase()
       : String(error).toLowerCase();
-  const status = (error as { status?: number }).status;
-  if (status === 403 || status === 410 || status === 404) return true;
-  return /destroyed|expired|not found|gone|session.*closed/i.test(msg);
+  const { status, code } = (error ?? {}) as { status?: number; code?: string };
+  if (code === 'INTERACT_DISABLED' || code === 'SAFE_MODE_BLOCKED') {
+    return false;
+  }
+  const sessionGone = /destroyed|expired|not found|gone|session.*closed/i.test(
+    msg
+  );
+  if (status === 403) return /^forbidden\.?$/.test(msg.trim()) || sessionGone;
+  if (status === 410 || status === 404) return true;
+  return sessionGone;
 }
 
 /**
