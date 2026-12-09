@@ -33,12 +33,6 @@ export interface ValuableResultInput {
   reason?: string;
 }
 
-export interface AdditionalResultFeedbackInput {
-  index: number;
-  helpful: boolean;
-  reason?: string;
-}
-
 export interface SearchFeedbackOptions {
   searchId: string;
   rating: SearchFeedbackRating;
@@ -46,8 +40,6 @@ export interface SearchFeedbackOptions {
   valuableResults?: ValuableResultInput[];
   missingContent?: MissingContentInput[];
   querySuggestions?: string;
-  enrichmentHelpful?: boolean;
-  additionalResultsFeedback?: AdditionalResultFeedbackInput[];
   apiKey?: string;
   apiUrl?: string;
   output?: string;
@@ -160,15 +152,6 @@ export async function executeSearchFeedback(
     }
     if (options.querySuggestions) {
       body.querySuggestions = options.querySuggestions;
-    }
-    if (typeof options.enrichmentHelpful === 'boolean') {
-      body.enrichmentHelpful = options.enrichmentHelpful;
-    }
-    if (
-      options.additionalResultsFeedback &&
-      options.additionalResultsFeedback.length > 0
-    ) {
-      body.additionalResultsFeedback = options.additionalResultsFeedback;
     }
 
     const response = await apiFetch(url, {
@@ -550,76 +533,4 @@ export function parseMissingContentArg(
 
   if (out.length === 0) return undefined;
   return out.slice(0, 20);
-}
-
-const MAX_ADDITIONAL_RESULTS_FEEDBACK_ITEMS = 8;
-
-export function parseAdditionalResultsFeedbackArg(
-  raw: string | undefined
-): AdditionalResultFeedbackInput[] | undefined {
-  if (!raw || !raw.trim()) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw.trim());
-  } catch {
-    throw new Error(
-      '--additional-results-feedback must be valid JSON array of {index, helpful, reason?}'
-    );
-  }
-  if (!Array.isArray(parsed)) {
-    throw new Error(
-      '--additional-results-feedback must be a JSON array of {index, helpful, reason?}'
-    );
-  }
-  const seen = new Set<number>();
-  const out: AdditionalResultFeedbackInput[] = [];
-  for (const item of parsed) {
-    if (!item || typeof item !== 'object') {
-      throw new Error(
-        'Each --additional-results-feedback entry must be an object with index and helpful'
-      );
-    }
-    const rawIndex = (item as Record<string, unknown>).index;
-    const index = typeof rawIndex === 'number' ? rawIndex : NaN;
-    const helpful = (item as Record<string, unknown>).helpful;
-    const reason = (item as Record<string, unknown>).reason;
-    if (
-      !Number.isInteger(index) ||
-      index < 0 ||
-      index >= MAX_ADDITIONAL_RESULTS_FEEDBACK_ITEMS
-    ) {
-      throw new Error(
-        'Each --additional-results-feedback entry index must be an integer from 0 to 7'
-      );
-    }
-    if (seen.has(index)) {
-      throw new Error(
-        `Duplicate index ${index} in --additional-results-feedback`
-      );
-    }
-    if (typeof helpful !== 'boolean') {
-      throw new Error(
-        'Each --additional-results-feedback entry must include boolean helpful'
-      );
-    }
-    if (reason !== undefined && typeof reason !== 'string') {
-      throw new Error(
-        'Each --additional-results-feedback entry reason must be a string'
-      );
-    }
-    seen.add(index);
-    out.push({
-      index,
-      helpful,
-      ...(typeof reason === 'string' && reason.trim()
-        ? { reason: reason.trim().slice(0, 500) }
-        : {}),
-    });
-  }
-  if (out.length > MAX_ADDITIONAL_RESULTS_FEEDBACK_ITEMS) {
-    throw new Error(
-      `--additional-results-feedback accepts at most ${MAX_ADDITIONAL_RESULTS_FEEDBACK_ITEMS} entries`
-    );
-  }
-  return out.length > 0 ? out : undefined;
 }
