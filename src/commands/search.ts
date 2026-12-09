@@ -62,6 +62,10 @@ export async function executeSearch(
       searchParams.highlights = options.highlights;
     }
 
+    if (options.enrichment !== undefined) {
+      searchParams.enrichment = options.enrichment;
+    }
+
     // Add categories if specified
     if (options.categories && options.categories.length > 0) {
       searchParams.categories = options.categories.map((category) => ({
@@ -163,6 +167,8 @@ export async function executeSearch(
     // results, so the API returns its hits in their own group.
     if (payload.developer)
       data.developer = payload.developer as DeveloperSearchResult[];
+    if (Array.isArray(payload.additionalResults))
+      data.additionalResults = payload.additionalResults;
 
     return {
       success: true,
@@ -213,7 +219,8 @@ function formatSearchReadable(
     if (
       (options.sources && options.sources.length > 1) ||
       hasDeveloperResults ||
-      !!data.tools?.length
+      !!data.tools?.length ||
+      !!data.additionalResults?.length
     ) {
       lines.push('=== Web Results ===');
       lines.push('');
@@ -306,6 +313,34 @@ function formatSearchReadable(
           .join('\n');
         lines.push(indentedMarkdown);
         lines.push('  --- End Content ---');
+      }
+      lines.push('');
+    }
+  }
+
+  if (data.additionalResults && data.additionalResults.length > 0) {
+    if (lines.length > 0) {
+      lines.push('');
+    }
+    lines.push('=== Additional Results ===');
+    lines.push('');
+
+    for (const item of data.additionalResults) {
+      const heading = item.title
+        ? `[${item.type}] ${item.title}`
+        : `[${item.type}]`;
+      lines.push(heading);
+      if (item.url) {
+        lines.push(`  URL: ${item.url}`);
+      }
+      if (item.summary) {
+        lines.push(`  ${clipPassage(item.summary)}`);
+      }
+      if (item.asOf) {
+        lines.push(`  As of: ${item.asOf}`);
+      }
+      if (item.attribution) {
+        lines.push(`  Attribution: ${item.attribution}`);
       }
       lines.push('');
     }

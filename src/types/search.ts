@@ -34,6 +34,8 @@ export interface SearchOptions {
   ignoreInvalidUrls?: boolean;
   /** Return query-relevant highlights instead of the original search snippets */
   highlights?: boolean;
+  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`) */
+  enrichment?: boolean;
   /** Output file path */
   output?: string;
   /** Output as JSON format */
@@ -114,6 +116,16 @@ export interface DeveloperSearchResult {
   category?: string;
 }
 
+export interface SearchAdditionalResult {
+  type: 'person' | 'company' | 'stock' | 'jobs' | 'paper' | 'vertical';
+  url?: string;
+  title?: string;
+  summary?: string;
+  attribution?: string | null;
+  asOf?: string | null;
+  data: Record<string, unknown>;
+}
+
 export interface SearchResultData {
   tools?: Record<string, unknown>[];
   web?: WebSearchResult[];
@@ -121,6 +133,8 @@ export interface SearchResultData {
   news?: NewsSearchResult[];
   /** Present when the `developer` category is requested. */
   developer?: DeveloperSearchResult[];
+  /** Supplemental structured enrichment records attached alongside web results. */
+  additionalResults?: SearchAdditionalResult[];
 }
 
 export interface SearchResult {
