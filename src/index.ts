@@ -48,7 +48,6 @@ import {
   parseValuableSourcesArg,
   parseValuableResultsArg,
   parseMissingContentArg,
-  parseAdditionalResultsFeedbackArg,
   type SearchFeedbackRating,
 } from './commands/search-feedback';
 import {
@@ -1796,18 +1795,6 @@ function createSearchFeedbackCommand(): Command {
       'How the query or result set could be improved'
     )
     .option(
-      '--enrichment-helpful',
-      'Mark supplemental structured enrichment (data.additionalResults) as helpful'
-    )
-    .option(
-      '--no-enrichment-helpful',
-      'Mark supplemental structured enrichment (data.additionalResults) as not helpful'
-    )
-    .option(
-      '--additional-results-feedback <json>',
-      'JSON array of per-item feedback on data.additionalResults: [{"index":0,"helpful":true,"reason":"..."}] (unique index 0-7, max 8)'
-    )
-    .option(
       '-k, --api-key <key>',
       'Firecrawl API key (overrides global --api-key)'
     )
@@ -1851,19 +1838,6 @@ function createSearchFeedbackCommand(): Command {
         process.exit(1);
       }
 
-      let additionalResultsFeedback;
-      try {
-        additionalResultsFeedback = parseAdditionalResultsFeedbackArg(
-          options.additionalResultsFeedback
-        );
-      } catch (error: any) {
-        console.error(
-          'Error:',
-          error?.message || 'Invalid --additional-results-feedback'
-        );
-        process.exit(1);
-      }
-
       await handleSearchFeedbackCommand({
         searchId,
         rating: rating as SearchFeedbackRating,
@@ -1871,8 +1845,6 @@ function createSearchFeedbackCommand(): Command {
         valuableResults,
         missingContent,
         querySuggestions: options.querySuggestions,
-        enrichmentHelpful: options.enrichmentHelpful,
-        additionalResultsFeedback,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
         output: options.output,
