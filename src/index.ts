@@ -1167,7 +1167,7 @@ function createSearchCommand(): Command {
     )
     .option(
       '--sources <sources>',
-      'Comma-separated sources: web, images, news, alexandria (default: web; with an API key, alexandria is always added)'
+      'Comma-separated sources: web, images, news, alexandria (default: web; on Firecrawl Cloud with an API key, alexandria is added by default)'
     )
     .option(
       '--categories <categories>',

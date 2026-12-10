@@ -138,7 +138,20 @@ export const LOGIN_GUIDANCE =
  */
 export function isCustomApiUrl(apiUrl?: string): boolean {
   const url = apiUrl || globalConfig.apiUrl;
-  return !!url && url !== DEFAULT_API_URL;
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.origin !== DEFAULT_API_URL ||
+      parsed.pathname !== '/' ||
+      !!parsed.search ||
+      !!parsed.hash ||
+      !!parsed.username ||
+      !!parsed.password
+    );
+  } catch {
+    return true;
+  }
 }
 
 /**
