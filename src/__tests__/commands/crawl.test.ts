@@ -108,6 +108,34 @@ describe('executeCrawl', () => {
       });
     });
 
+    it('passes the video format with maxResolution in scrapeOptions', async () => {
+      mockClient.startCrawl.mockResolvedValue({
+        id: '550e8400-e29b-41d4-a716-446655440000',
+        url: 'https://example.com',
+      });
+      const scrapeOptions = {
+        formats: [{ type: 'video', maxResolution: '360p' }],
+      };
+
+      await executeCrawl({ urlOrJobId: 'https://example.com', scrapeOptions });
+
+      expect(mockClient.startCrawl).toHaveBeenCalledWith(
+        'https://example.com',
+        expect.objectContaining({ scrapeOptions })
+      );
+    });
+
+    it('refuses a maxResolution outside the presets in scrapeOptions', async () => {
+      const result = await executeCrawl({
+        urlOrJobId: 'https://example.com',
+        scrapeOptions: { formats: [{ type: 'video', maxResolution: '4k' }] },
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('maxResolution must be one of 144p');
+      expect(mockClient.startCrawl).not.toHaveBeenCalled();
+    });
+
     it('should include limit option when provided', async () => {
       const mockResponse = {
         id: '550e8400-e29b-41d4-a716-446655440000',

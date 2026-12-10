@@ -13,7 +13,19 @@ export type ScrapeFormat =
   | 'changeTracking'
   | 'json'
   | 'attributes'
-  | 'branding';
+  | 'branding'
+  | 'audio'
+  | 'video';
+
+export type VideoMaxResolution =
+  | '144p'
+  | '240p'
+  | '360p'
+  | '480p'
+  | '720p'
+  | '1080p'
+  | '1440p'
+  | '2160p';
 
 export interface ScrapeLocation {
   /** ISO 3166-1 alpha-2 country code (e.g., 'US', 'DE', 'BR') */
@@ -57,6 +69,8 @@ export interface ScrapeOptions {
   maxAge?: number;
   /** Maximum number of PDF pages to parse */
   maxPages?: number;
+  /** Highest resolution for the video format */
+  maxResolution?: VideoMaxResolution;
   /** Location settings for geo-targeted scraping */
   location?: ScrapeLocation;
   /** Question to ask about the page content (query format) */

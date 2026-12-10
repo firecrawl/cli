@@ -5,6 +5,7 @@
 import type { CrawlOptions, CrawlResult } from '../types/crawl';
 import { getClient } from '../utils/client';
 import { isJobId } from '../utils/job';
+import { withMaxResolution } from '../utils/options';
 import { writeOutput } from '../utils/output';
 import { createProgressLine } from '../utils/spinner';
 
@@ -138,6 +139,9 @@ export async function executeCrawl(
     }
 
     if (options.scrapeOptions) {
+      if (Array.isArray(options.scrapeOptions.formats)) {
+        withMaxResolution(options.scrapeOptions.formats);
+      }
       crawlOptions.scrapeOptions = options.scrapeOptions;
     }
 
