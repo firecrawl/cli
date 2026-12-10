@@ -84,7 +84,7 @@
     "lint-staged": "^15.0.0",
     "prettier": "^3.0.0",
     "typescript": "^5.0.0",
-    "vitest": "^4.0.0"
+    "vitest": "^4.1.11"
   },
   "dependencies": {
     "@inquirer/prompts": "^8.2.1",
