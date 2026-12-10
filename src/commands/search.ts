@@ -43,12 +43,14 @@ export async function executeSearch(
     };
     searchParams.toolDetail = options.toolDetail ?? 'compact';
 
-    // Authenticated searches always include Alexandria, keeping the requested sources.
+    // Authenticated searches include Alexandria for discovery unless scraping results without explicitly requesting it.
     const requestedSources: SearchSource[] = options.sources?.length
       ? [...new Set(options.sources)]
       : ['web'];
     const addsAlexandria =
-      !!getApiKey(options.apiKey) && !requestedSources.includes('alexandria');
+      !!getApiKey(options.apiKey) &&
+      !requestedSources.includes('alexandria') &&
+      !options.scrape;
     const sources: SearchSource[] = addsAlexandria
       ? [...requestedSources, 'alexandria']
       : requestedSources;

@@ -18,7 +18,7 @@ export interface SearchOptions {
   apiUrl?: string;
   /** Maximum number of results (default: 5, max: 100) */
   limit?: number;
-  /** Sources to search: web, images, news, alexandria (default: web; alexandria is added when an API key is set) */
+  /** Sources to search: web, images, news, alexandria (default: web; alexandria is added when an API key is set unless scraping results without explicitly requesting it) */
   sources?: SearchSource[];
   /** Categories to filter results: research, pdf, developer, gov */
   categories?: SearchCategory[];
