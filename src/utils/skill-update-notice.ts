@@ -68,8 +68,7 @@ async function readInstalledSkills(
   const skills: Record<string, { source?: string } | null> = {};
   for (const file of paths) {
     const lock = (await readJson(file)) as
-      | { skills?: typeof skills }
-      | undefined;
+      { skills?: typeof skills } | undefined;
     if (
       lock?.skills &&
       typeof lock.skills === 'object' &&
