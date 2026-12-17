@@ -445,7 +445,7 @@ it('documents the default discovery flow and adds alexandria to explicit sources
   expect(help.stdout).toContain('find-tools');
   const searchHelp = await cli(['search', '--help']);
   expect(searchHelp.stdout.replace(/\s+/g, ' ')).toContain(
-    'with an API key, alexandria is always added'
+    'with an API key, alexandria is added unless --scrape is used without explicitly requesting it'
   );
   expect(searchHelp.stdout).toContain('--no-domain-tools');
   const scrapeHelp = await cli(['scrape', '--help']);

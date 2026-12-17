@@ -263,6 +263,30 @@ describe('executeSearch', () => {
       }
     );
 
+    it.each([
+      [undefined, [{ type: 'web' }], false],
+      [['web'], [{ type: 'web' }], false],
+      [['web', 'alexandria'], [{ type: 'web' }, { type: 'alexandria' }], true],
+    ] as const)(
+      'does not implicitly add alexandria when scraping search results for sources %j',
+      async (sources, sent, domainTools) => {
+        mockHttpPost.mockResolvedValue(mockSearchResponse({ web: [] }));
+        await executeSearch({
+          query: 'records',
+          sources: sources ? [...sources] : undefined,
+          scrape: true,
+        });
+        expect(mockHttpPost).toHaveBeenCalledWith(
+          '/v2/search',
+          expect.objectContaining({
+            sources: sent,
+            domainTools,
+            scrapeOptions: { formats: [{ type: 'markdown' }] },
+          })
+        );
+      }
+    );
+
     it('keeps an explicit --no-domain-tools when alexandria is added', async () => {
       mockHttpPost.mockResolvedValue(mockSearchResponse({ web: [] }));
       await executeSearch({
@@ -610,8 +634,8 @@ describe('executeSearch', () => {
         limit: 20,
         integration: 'cli',
         toolDetail: 'compact',
-        sources: [{ type: 'web' }, { type: 'news' }, { type: 'alexandria' }],
-        domainTools: true,
+        sources: [{ type: 'web' }, { type: 'news' }],
+        domainTools: false,
         categories: [{ type: 'developer' }],
         tbs: 'qdr:w',
         location: 'Germany',
