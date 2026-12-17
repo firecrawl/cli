@@ -39,6 +39,12 @@ export interface BatchScrapeCommandOptions {
   schema?: Record<string, unknown>;
   /** Extraction prompt for the json format */
   prompt?: string;
+  /** URL glob patterns for the network format */
+  networkUrls?: string[];
+  /** CSS parse rules object for the parse format */
+  parseRules?: Record<string, unknown>;
+  /** Include anchor text with links (linksWithText) */
+  linksIncludeText?: boolean;
   /** Scrape options applied to every URL, overridden by explicit flags */
   scrapeOptions?: Record<string, unknown>;
   /** Webhook URL or webhook config */

@@ -71,6 +71,23 @@ describe('scrape target routing', () => {
     });
   });
 
+  it('recognizes emails, phoneNumbers, network, and parse as positional formats', () => {
+    expect(
+      resolveScrapeTarget(['example.com', 'emails,phoneNumbers'], {})
+    ).toMatchObject({
+      kind: 'url',
+      urls: ['https://example.com'],
+      positionalFormats: ['emails,phoneNumbers'],
+    });
+    expect(
+      resolveScrapeTarget(['example.com', 'parse', 'network'], {})
+    ).toMatchObject({
+      kind: 'url',
+      urls: ['https://example.com'],
+      positionalFormats: ['parse', 'network'],
+    });
+  });
+
   it('pairs multiple tool addresses with their options in order', () => {
     expect(
       resolveScrapeTarget(

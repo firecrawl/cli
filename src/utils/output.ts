@@ -30,6 +30,8 @@ const RAW_TEXT_FORMATS: ScrapeFormat[] = [
   'markdown',
   'links',
   'images',
+  'emails',
+  'phoneNumbers',
   'summary',
 ];
 
@@ -94,6 +96,24 @@ function extractContent(data: any, format: ScrapeFormat): string | null {
     return images || null;
   }
 
+  // Handle emails format (array of email addresses -> newline-separated string)
+  if (format === 'emails') {
+    const emails = data.emails;
+    if (Array.isArray(emails)) {
+      return emails.join('\n');
+    }
+    return typeof emails === 'string' ? emails : null;
+  }
+
+  // Handle phoneNumbers format (array of phone numbers -> newline-separated string)
+  if (format === 'phoneNumbers') {
+    const phoneNumbers = data.phoneNumbers;
+    if (Array.isArray(phoneNumbers)) {
+      return phoneNumbers.join('\n');
+    }
+    return typeof phoneNumbers === 'string' ? phoneNumbers : null;
+  }
+
   // Handle summary format
   if (format === 'summary') {
     return data.summary || data[format] || null;
@@ -112,6 +132,25 @@ function extractMultipleFormats(
   const result: Record<string, any> = {};
 
   for (const format of formats) {
+    if (format === 'parse') {
+      if (data.parsed !== undefined) {
+        result.parsed = data.parsed;
+      } else if (data.parse !== undefined) {
+        result.parsed = data.parse;
+      }
+      continue;
+    }
+
+    if (format === 'links') {
+      if (data.links !== undefined) {
+        result.links = data.links;
+      }
+      if (data.linksWithText !== undefined) {
+        result.linksWithText = data.linksWithText;
+      }
+      continue;
+    }
+
     const key = format;
 
     if (data[key] !== undefined) {
@@ -153,11 +192,13 @@ export function writeOutput(
     }
   } else {
     // Use process.stdout.write for raw output (like curl)
-    // Ensure content ends with newline for proper piping
-    if (!content.endsWith('\n')) {
-      content += '\n';
+    // Ensure non-empty content ends with newline for proper piping
+    if (content.length > 0) {
+      if (!content.endsWith('\n')) {
+        content += '\n';
+      }
+      process.stdout.write(content);
     }
-    process.stdout.write(content);
   }
 }
 
@@ -166,8 +207,8 @@ export function writeOutput(
  *
  * Output behavior:
  * - If --json flag or .json output file: always JSON output
- * - Single text format (html, markdown, links, images, summary, rawHtml): raw content
- * - Single complex format (screenshot, json, branding, etc.): JSON output
+ * - Single text format (html, markdown, links without includeText, images, emails, phoneNumbers, summary, rawHtml): raw content
+ * - Single complex format (screenshot, json, branding, network, parse, links with includeText, etc.): JSON output
  * - Multiple formats: JSON with all requested data
  */
 export function handleScrapeOutput(
@@ -212,8 +253,12 @@ export function handleScrapeOutput(
   // Determine output mode based on number of formats
   const isSingleFormat = formats.length === 1;
   const singleFormat = isSingleFormat ? formats[0] : null;
+  const hasLinksWithText =
+    singleFormat === 'links' && result.data.linksWithText !== undefined;
   const isRawTextFormat =
-    singleFormat && RAW_TEXT_FORMATS.includes(singleFormat);
+    singleFormat &&
+    RAW_TEXT_FORMATS.includes(singleFormat) &&
+    !hasLinksWithText;
 
   // Single raw text format: output raw content (current behavior)
   if (isSingleFormat && isRawTextFormat && singleFormat) {

@@ -93,4 +93,26 @@ describe('executeParse', () => {
       Authorization: 'Bearer fc-test-key',
     });
   });
+
+  it('rejects unsupported network and parse formats before reading or uploading', async () => {
+    const networkResult = await executeParse({
+      file: filePath,
+      formats: ['network'],
+    });
+    expect(networkResult).toEqual({
+      success: false,
+      error: 'The network format is not supported by firecrawl parse',
+    });
+
+    const parseResult = await executeParse({
+      file: filePath,
+      formats: ['parse'],
+    });
+    expect(parseResult).toEqual({
+      success: false,
+      error: 'The parse format is not supported by firecrawl parse',
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });

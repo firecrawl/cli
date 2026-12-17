@@ -8,7 +8,11 @@ import type {
   BatchScrapeResult,
 } from '../types/batch-scrape';
 import { getClient } from '../utils/client';
-import { parseFormats } from '../utils/options';
+import {
+  parseFormats,
+  validateNetworkUrls,
+  validateParseRules,
+} from '../utils/options';
 import { writeOutput } from '../utils/output';
 import { createProgressLine } from '../utils/spinner';
 import { normalizeUrl } from '../utils/url';
@@ -40,15 +44,37 @@ export function collectBatchScrapeUrls(
   return [...new Set([...positional, ...fromFile].map(normalizeUrl))];
 }
 
+function upsertFormatObject(
+  formats: unknown[],
+  typeName: string,
+  replacement: Record<string, unknown>
+): unknown[] {
+  const matches = (format: unknown) =>
+    format === typeName ||
+    (typeof format === 'object' &&
+      format !== null &&
+      (format as { type?: unknown }).type === typeName);
+  const index = formats.findIndex(matches);
+  const merged = formats.filter((format) => !matches(format));
+  merged.splice(index === -1 ? merged.length : index, 0, replacement);
+  return merged;
+}
+
 /**
  * Build the scrape options applied to every URL. Explicit flags override
- * --scrape-options; --schema and --prompt add the json format.
+ * --scrape-options; --schema/--prompt, --network-urls, --parse-rules, and
+ * --links-include-text add or configure their corresponding formats.
  */
 export function buildBatchScrapeOptions(
   options: BatchScrapeCommandOptions
 ): Record<string, unknown> {
-  const { schema, prompt } = options;
+  const { schema, prompt, networkUrls, parseRules, linksIncludeText } = options;
   const wantsJson = schema !== undefined || prompt !== undefined;
+  const wantsNetwork = networkUrls !== undefined;
+  const wantsParse = parseRules !== undefined;
+  const wantsLinksWithText = Boolean(linksIncludeText);
+  const wantsStructuredFormat =
+    wantsJson || wantsNetwork || wantsParse || wantsLinksWithText;
   const scrapeOptions: Record<string, unknown> = { ...options.scrapeOptions };
 
   const baseFormats: unknown[] | undefined = options.format
@@ -56,35 +82,52 @@ export function buildBatchScrapeOptions(
     : Array.isArray(scrapeOptions.formats)
       ? scrapeOptions.formats
       : undefined;
-  const formats = baseFormats ?? (wantsJson ? [] : undefined);
+  const formats = baseFormats ?? (wantsStructuredFormat ? [] : undefined);
   if (formats) {
     if (formats.includes('json') && !wantsJson) {
       throw new Error(
         'The json format requires --schema, --schema-file, or --prompt'
       );
     }
+    if (formats.includes('network') && !wantsNetwork) {
+      throw new Error('The network format requires --network-urls <urls>');
+    }
+    if (formats.includes('parse') && !wantsParse) {
+      throw new Error(
+        'The parse format requires --parse-rules <json> or --parse-rules-file <path>'
+      );
+    }
+
+    let merged = [...formats];
     if (wantsJson) {
-      const isJson = (format: unknown) =>
-        format === 'json' ||
-        (typeof format === 'object' &&
-          format !== null &&
-          (format as { type?: unknown }).type === 'json');
-      const jsonFormat = {
+      merged = upsertFormatObject(merged, 'json', {
         type: 'json',
         ...(schema !== undefined ? { schema } : {}),
         ...(prompt !== undefined ? { prompt } : {}),
-      };
-      const jsonIndex = formats.findIndex(isJson);
-      const merged = formats.filter((format) => !isJson(format));
-      merged.splice(
-        jsonIndex === -1 ? merged.length : jsonIndex,
-        0,
-        jsonFormat
-      );
-      scrapeOptions.formats = merged;
-    } else {
-      scrapeOptions.formats = formats;
+      });
     }
+    if (wantsNetwork) {
+      validateNetworkUrls(networkUrls);
+      merged = upsertFormatObject(merged, 'network', {
+        type: 'network',
+        urls: networkUrls,
+      });
+    }
+    if (wantsParse) {
+      validateParseRules(parseRules);
+      merged = upsertFormatObject(merged, 'parse', {
+        type: 'parse',
+        rules: parseRules,
+      });
+    }
+    if (wantsLinksWithText) {
+      merged = upsertFormatObject(merged, 'links', {
+        type: 'links',
+        includeText: true,
+      });
+    }
+
+    scrapeOptions.formats = merged;
   }
 
   if (options.onlyMainContent !== undefined) {

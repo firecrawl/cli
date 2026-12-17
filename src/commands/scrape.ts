@@ -10,6 +10,7 @@ import type {
   ScrapeLocation,
 } from '../types/scrape';
 import { getClient, isKeylessMode, keylessRequest } from '../utils/client';
+import { validateNetworkUrls, validateParseRules } from '../utils/options';
 import { handleScrapeOutput, writeOutput } from '../utils/output';
 import {
   saveInteractSession,
@@ -53,42 +54,118 @@ function outputTiming(
   console.error('Timing:', JSON.stringify(timingInfo, null, 2));
 }
 
+// TODO: narrow back to FormatOption once firecrawl@4.61.0 is published on npm
+type ScrapeRequestFormat = FormatOption | Record<string, unknown> | string;
+
+/**
+ * Resolve and validate scrape formats for both the API request and CLI output formatting.
+ */
+export function resolveScrapeFormats(options: ScrapeOptions): {
+  requestFormats: ScrapeRequestFormat[];
+  effectiveFormats: ScrapeFormat[];
+} {
+  const inputFormats: ScrapeFormat[] = options.formats
+    ? [...new Set(options.formats)]
+    : [];
+
+  const hasNetworkFormat = inputFormats.includes('network');
+  if (hasNetworkFormat && options.networkUrls === undefined) {
+    throw new Error('The network format requires --network-urls <urls>');
+  }
+  if (options.networkUrls !== undefined) {
+    validateNetworkUrls(options.networkUrls);
+  }
+
+  const hasParseFormat = inputFormats.includes('parse');
+  if (hasParseFormat && options.parseRules === undefined) {
+    throw new Error(
+      'The parse format requires --parse-rules <json> or --parse-rules-file <path>'
+    );
+  }
+  if (options.parseRules !== undefined) {
+    validateParseRules(options.parseRules);
+  }
+
+  const requestFormats: ScrapeRequestFormat[] = [];
+  const effectiveFormats: ScrapeFormat[] = [];
+  const addEffective = (format: ScrapeFormat) => {
+    if (!effectiveFormats.includes(format)) {
+      effectiveFormats.push(format);
+    }
+  };
+
+  for (const format of inputFormats) {
+    if (format === 'json' && options.schema) {
+      requestFormats.push({ type: 'json', schema: options.schema });
+      addEffective('json');
+    } else if (format === 'network' && options.networkUrls !== undefined) {
+      requestFormats.push({ type: 'network', urls: options.networkUrls });
+      addEffective('network');
+    } else if (format === 'parse' && options.parseRules !== undefined) {
+      requestFormats.push({ type: 'parse', rules: options.parseRules });
+      addEffective('parse');
+    } else if (format === 'links' && options.linksIncludeText) {
+      requestFormats.push({ type: 'links', includeText: true });
+      addEffective('links');
+    } else {
+      requestFormats.push(format);
+      addEffective(format);
+    }
+  }
+
+  if (options.networkUrls !== undefined && !hasNetworkFormat) {
+    requestFormats.push({ type: 'network', urls: options.networkUrls });
+    addEffective('network');
+  }
+
+  if (options.parseRules !== undefined && !hasParseFormat) {
+    requestFormats.push({ type: 'parse', rules: options.parseRules });
+    addEffective('parse');
+  }
+
+  if (options.linksIncludeText && !inputFormats.includes('links')) {
+    requestFormats.push({ type: 'links', includeText: true });
+    addEffective('links');
+  }
+
+  // Add screenshot format if requested and not already included
+  if (options.fullPageScreenshot) {
+    requestFormats.push({ type: 'screenshot', fullPage: true });
+    addEffective('screenshot');
+  } else if (options.screenshot && !inputFormats.includes('screenshot')) {
+    requestFormats.push('screenshot');
+    addEffective('screenshot');
+  }
+
+  // Inject query format if --query was provided
+  if (options.query) {
+    requestFormats.push({ type: 'query', prompt: options.query });
+  }
+
+  // If no formats specified, default to markdown
+  if (requestFormats.length === 0) {
+    requestFormats.push('markdown');
+    addEffective('markdown');
+  }
+
+  return { requestFormats, effectiveFormats };
+}
+
 /**
  * Execute the scrape command
  */
 export async function executeScrape(
   options: ScrapeOptions
 ): Promise<ScrapeResult> {
-  // Build scrape options
-  const formats: FormatOption[] = [];
-
-  // Add requested formats
-  if (options.formats && options.formats.length > 0) {
-    formats.push(...options.formats);
-  }
-
-  // Add screenshot format if requested and not already included
-  if (options.fullPageScreenshot) {
-    formats.push({ type: 'screenshot', fullPage: true });
-  } else if (options.screenshot && !formats.includes('screenshot')) {
-    formats.push('screenshot');
-  }
-
-  // Inject query format if --query was provided
-  if (options.query) {
-    formats.push({ type: 'query', prompt: options.query } as any);
-  }
-
-  const resolvedFormats = formats.map((format) => {
-    if (format === 'json' && options.schema) {
-      return { type: 'json', schema: options.schema } as FormatOption;
-    }
-    return format;
-  });
-
-  // If no formats specified, default to markdown
-  if (formats.length === 0) {
-    resolvedFormats.push('markdown');
+  // Build and validate scrape formats
+  let resolvedFormats: ScrapeRequestFormat[];
+  try {
+    resolvedFormats = resolveScrapeFormats(options).requestFormats;
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error occurred',
+    };
   }
 
   const scrapeParams: Record<string, unknown> = {
@@ -222,19 +299,13 @@ export async function handleScrapeCommand(
   }
 
   // Determine effective formats for output handling
-  const effectiveFormats: ScrapeFormat[] =
-    options.formats && options.formats.length > 0
-      ? [...options.formats]
-      : ['markdown'];
-
-  // Add screenshot to effective formats if it was requested separately
-  if (options.screenshot && !effectiveFormats.includes('screenshot')) {
-    effectiveFormats.push('screenshot');
-  }
+  const effectiveFormats: ScrapeFormat[] = result.success
+    ? resolveScrapeFormats(options).effectiveFormats
+    : ['markdown'];
 
   handleScrapeOutput(
     result,
-    effectiveFormats,
+    effectiveFormats.length > 0 ? effectiveFormats : ['markdown'],
     options.output,
     options.pretty,
     options.json
@@ -266,6 +337,17 @@ export async function handleMultiScrapeCommand(
   urls: string[],
   options: ScrapeOptions
 ): Promise<void> {
+  try {
+    resolveScrapeFormats(options);
+  } catch (error) {
+    console.error(
+      'Error:',
+      error instanceof Error ? error.message : 'Unknown error occurred'
+    );
+    process.exit(1);
+    return;
+  }
+
   const fs = await import('fs');
   const path = await import('path');
 
@@ -475,6 +557,17 @@ export async function handleAllScrapeCommand(
   options: ScrapeOptions,
   allOptions: AllScrapeOptions = {}
 ): Promise<void> {
+  try {
+    resolveScrapeFormats(options);
+  } catch (error) {
+    console.error(
+      'Error:',
+      error instanceof Error ? error.message : 'Unknown error occurred'
+    );
+    process.exit(1);
+    return;
+  }
+
   let { limit, yes, search, includePaths, excludePaths, allowSubdomains } =
     allOptions;
   const fs = await import('fs');
@@ -518,6 +611,9 @@ export async function handleAllScrapeCommand(
       options.formats[0] !== 'markdown') ||
     options.screenshot ||
     options.fullPageScreenshot ||
+    options.networkUrls !== undefined ||
+    options.parseRules !== undefined ||
+    options.linksIncludeText ||
     options.onlyMainContent !== undefined;
 
   if (!hasExplicitFlags && process.stdin.isTTY) {
@@ -623,13 +719,9 @@ export async function handleAllScrapeCommand(
     }
 
     // Save each format as its own file
-    const formats = [...(options.formats || ['markdown'])];
-    if (
-      (options.screenshot || options.fullPageScreenshot) &&
-      !formats.includes('screenshot')
-    ) {
-      formats.push('screenshot');
-    }
+    const resolvedEffective = resolveScrapeFormats(options).effectiveFormats;
+    const formats: ScrapeFormat[] =
+      resolvedEffective.length > 0 ? resolvedEffective : ['markdown'];
 
     // Ensure output directory exists
     const dirPath = urlToNestedPath(url, '').replace(/\/$/, '');
@@ -674,10 +766,55 @@ export async function handleAllScrapeCommand(
           fs.writeFileSync(filepath, result.data.links.join('\n'), 'utf-8');
           savedFiles.push(filepath);
         }
+        if (Array.isArray(result.data?.linksWithText)) {
+          const filepath = path.join(dir, 'links-with-text.json');
+          fs.writeFileSync(
+            filepath,
+            JSON.stringify(result.data.linksWithText, null, 2),
+            'utf-8'
+          );
+          savedFiles.push(filepath);
+        }
       } else if (fmt === 'images') {
         if (Array.isArray(result.data?.images)) {
           const filepath = path.join(dir, 'images.txt');
           fs.writeFileSync(filepath, result.data.images.join('\n'), 'utf-8');
+          savedFiles.push(filepath);
+        }
+      } else if (fmt === 'emails') {
+        if (Array.isArray(result.data?.emails)) {
+          const filepath = path.join(dir, 'emails.txt');
+          fs.writeFileSync(filepath, result.data.emails.join('\n'), 'utf-8');
+          savedFiles.push(filepath);
+        }
+      } else if (fmt === 'phoneNumbers') {
+        if (Array.isArray(result.data?.phoneNumbers)) {
+          const filepath = path.join(dir, 'phone-numbers.txt');
+          fs.writeFileSync(
+            filepath,
+            result.data.phoneNumbers.join('\n'),
+            'utf-8'
+          );
+          savedFiles.push(filepath);
+        }
+      } else if (fmt === 'parse') {
+        if (result.data?.parsed !== undefined) {
+          const filepath = path.join(dir, 'parsed.json');
+          fs.writeFileSync(
+            filepath,
+            JSON.stringify(result.data.parsed, null, 2),
+            'utf-8'
+          );
+          savedFiles.push(filepath);
+        }
+      } else if (fmt === 'network') {
+        if (result.data?.network !== undefined) {
+          const filepath = path.join(dir, 'network.json');
+          fs.writeFileSync(
+            filepath,
+            JSON.stringify(result.data.network, null, 2),
+            'utf-8'
+          );
           savedFiles.push(filepath);
         }
       } else if (fmt === 'summary') {

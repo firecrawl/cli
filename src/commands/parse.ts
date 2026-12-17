@@ -78,7 +78,8 @@ function buildFormats(options: ParseOptions): FormatOption[] {
   const formats: FormatOption[] = [];
 
   if (options.formats && options.formats.length > 0) {
-    formats.push(...options.formats);
+    // TODO: remove cast after firecrawl@4.61.0 bump (and keep ScrapeFormat aligned)
+    formats.push(...(options.formats as unknown as FormatOption[]));
   }
 
   if (options.query) {
@@ -127,6 +128,19 @@ function buildOptionsPayload(options: ParseOptions): Record<string, unknown> {
 export async function executeParse(
   options: ParseOptions
 ): Promise<ParseResult> {
+  if (options.formats?.includes('network')) {
+    return {
+      success: false,
+      error: 'The network format is not supported by firecrawl parse',
+    };
+  }
+  if (options.formats?.includes('parse')) {
+    return {
+      success: false,
+      error: 'The parse format is not supported by firecrawl parse',
+    };
+  }
+
   const filePath = path.resolve(options.file);
 
   if (!fs.existsSync(filePath)) {
