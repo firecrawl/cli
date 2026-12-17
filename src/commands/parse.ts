@@ -71,6 +71,12 @@ function outputTiming(
   console.error('Timing:', JSON.stringify(info, null, 2));
 }
 
+function isParseEndpointFormat(
+  format: ScrapeFormat
+): format is Exclude<ScrapeFormat, 'network' | 'parse'> {
+  return format !== 'network' && format !== 'parse';
+}
+
 /**
  * Build the `formats` array sent to the API (mirrors scrape's behavior).
  */
@@ -78,8 +84,8 @@ function buildFormats(options: ParseOptions): FormatOption[] {
   const formats: FormatOption[] = [];
 
   if (options.formats && options.formats.length > 0) {
-    // TODO: remove cast after firecrawl@4.61.0 bump (and keep ScrapeFormat aligned)
-    formats.push(...(options.formats as unknown as FormatOption[]));
+    // network and parse are scrape-only; executeParse rejects them up front.
+    formats.push(...options.formats.filter(isParseEndpointFormat));
   }
 
   if (options.query) {

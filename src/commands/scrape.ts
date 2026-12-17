@@ -54,39 +54,38 @@ function outputTiming(
   console.error('Timing:', JSON.stringify(timingInfo, null, 2));
 }
 
-// TODO: narrow back to FormatOption once firecrawl@4.61.0 is published on npm
-type ScrapeRequestFormat = FormatOption | Record<string, unknown> | string;
-
 /**
  * Resolve and validate scrape formats for both the API request and CLI output formatting.
  */
 export function resolveScrapeFormats(options: ScrapeOptions): {
-  requestFormats: ScrapeRequestFormat[];
+  requestFormats: FormatOption[];
   effectiveFormats: ScrapeFormat[];
 } {
   const inputFormats: ScrapeFormat[] = options.formats
     ? [...new Set(options.formats)]
     : [];
 
+  const { networkUrls, parseRules } = options;
+
   const hasNetworkFormat = inputFormats.includes('network');
-  if (hasNetworkFormat && options.networkUrls === undefined) {
+  if (hasNetworkFormat && networkUrls === undefined) {
     throw new Error('The network format requires --network-urls <urls>');
   }
-  if (options.networkUrls !== undefined) {
-    validateNetworkUrls(options.networkUrls);
+  if (networkUrls !== undefined) {
+    validateNetworkUrls(networkUrls);
   }
 
   const hasParseFormat = inputFormats.includes('parse');
-  if (hasParseFormat && options.parseRules === undefined) {
+  if (hasParseFormat && parseRules === undefined) {
     throw new Error(
       'The parse format requires --parse-rules <json> or --parse-rules-file <path>'
     );
   }
-  if (options.parseRules !== undefined) {
-    validateParseRules(options.parseRules);
+  if (parseRules !== undefined) {
+    validateParseRules(parseRules);
   }
 
-  const requestFormats: ScrapeRequestFormat[] = [];
+  const requestFormats: FormatOption[] = [];
   const effectiveFormats: ScrapeFormat[] = [];
   const addEffective = (format: ScrapeFormat) => {
     if (!effectiveFormats.includes(format)) {
@@ -98,12 +97,15 @@ export function resolveScrapeFormats(options: ScrapeOptions): {
     if (format === 'json' && options.schema) {
       requestFormats.push({ type: 'json', schema: options.schema });
       addEffective('json');
-    } else if (format === 'network' && options.networkUrls !== undefined) {
-      requestFormats.push({ type: 'network', urls: options.networkUrls });
+    } else if (format === 'network' && networkUrls !== undefined) {
+      requestFormats.push({ type: 'network', urls: networkUrls });
       addEffective('network');
-    } else if (format === 'parse' && options.parseRules !== undefined) {
-      requestFormats.push({ type: 'parse', rules: options.parseRules });
+    } else if (format === 'parse' && parseRules !== undefined) {
+      requestFormats.push({ type: 'parse', rules: parseRules });
       addEffective('parse');
+    } else if (format === 'network' || format === 'parse') {
+      // Unreachable: the checks above reject these formats without their options.
+      throw new Error(`The ${format} format is missing its required options`);
     } else if (format === 'links' && options.linksIncludeText) {
       requestFormats.push({ type: 'links', includeText: true });
       addEffective('links');
@@ -113,13 +115,13 @@ export function resolveScrapeFormats(options: ScrapeOptions): {
     }
   }
 
-  if (options.networkUrls !== undefined && !hasNetworkFormat) {
-    requestFormats.push({ type: 'network', urls: options.networkUrls });
+  if (networkUrls !== undefined && !hasNetworkFormat) {
+    requestFormats.push({ type: 'network', urls: networkUrls });
     addEffective('network');
   }
 
-  if (options.parseRules !== undefined && !hasParseFormat) {
-    requestFormats.push({ type: 'parse', rules: options.parseRules });
+  if (parseRules !== undefined && !hasParseFormat) {
+    requestFormats.push({ type: 'parse', rules: parseRules });
     addEffective('parse');
   }
 
@@ -158,7 +160,7 @@ export async function executeScrape(
   options: ScrapeOptions
 ): Promise<ScrapeResult> {
   // Build and validate scrape formats
-  let resolvedFormats: ScrapeRequestFormat[];
+  let resolvedFormats: FormatOption[];
   try {
     resolvedFormats = resolveScrapeFormats(options).requestFormats;
   } catch (error) {

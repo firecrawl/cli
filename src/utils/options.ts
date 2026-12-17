@@ -3,6 +3,7 @@
  */
 
 import { InvalidArgumentError } from 'commander';
+import type { ParseRules } from 'firecrawl';
 import type {
   ScrapeOptions,
   ScrapeFormat,
@@ -104,7 +105,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * Validate that CSS parse rules are a non-empty plain JSON object.
  */
-export function validateParseRules(rules: unknown): void {
+export function validateParseRules(
+  rules: unknown
+): asserts rules is ParseRules {
   if (!isPlainObject(rules) || Object.keys(rules).length === 0) {
     throw new Error('--parse-rules must be a non-empty JSON object');
   }
