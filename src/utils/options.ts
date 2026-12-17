@@ -3,6 +3,7 @@
  */
 
 import { InvalidArgumentError } from 'commander';
+import type { ParseRules } from 'firecrawl';
 import type {
   ScrapeOptions,
   ScrapeFormat,
@@ -18,13 +19,99 @@ const VALID_FORMATS: ScrapeFormat[] = [
   'rawHtml',
   'links',
   'images',
+  'emails',
+  'phoneNumbers',
   'screenshot',
   'summary',
   'changeTracking',
   'json',
   'attributes',
   'branding',
+  'network',
+  'parse',
 ];
+
+const NETWORK_URL_PATTERN_MAX_LENGTH = 2048;
+const NETWORK_URLS_MAX_COUNT = 10;
+const NETWORK_URL_GLOB_SCHEME_REGEX = /^(?:https?|\*):\/\/\S+$/;
+
+function isValidNetworkUrlGlob(val: string): boolean {
+  if (val.length === 0 || val.length > NETWORK_URL_PATTERN_MAX_LENGTH) {
+    return false;
+  }
+  if (!NETWORK_URL_GLOB_SCHEME_REGEX.test(val)) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Parse --network-urls input (single string or repeatable flag array).
+ * Splits comma-separated URL globs when followed by a scheme (http://, https://, *://),
+ * preserving commas inside URL paths or query strings.
+ */
+export function parseNetworkUrls(raw: string | string[]): string[] {
+  const entries = Array.isArray(raw) ? raw : [raw];
+  const result: string[] = [];
+
+  for (const entry of entries) {
+    const parts = entry.split(
+      /,[\s,]*(?=(?:[a-zA-Z][a-zA-Z0-9+.-]*|\*):\/\/|$)/
+    );
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (trimmed.length > 0) {
+        result.push(trimmed);
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Validate network URL glob patterns against /v2/scrape constraints.
+ */
+export function validateNetworkUrls(urls: string[]): void {
+  if (urls.length === 0 || urls.length > NETWORK_URLS_MAX_COUNT) {
+    throw new Error(
+      `--network-urls requires 1 to ${NETWORK_URLS_MAX_COUNT} URL patterns`
+    );
+  }
+
+  for (const pattern of urls) {
+    if (!isValidNetworkUrlGlob(pattern)) {
+      throw new Error(
+        `Invalid network URL pattern "${pattern}": each pattern must start with http://, https://, or *:// (max ${NETWORK_URL_PATTERN_MAX_LENGTH} characters, no whitespace or control characters)`
+      );
+    }
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+/**
+ * Validate that CSS parse rules are a non-empty plain JSON object.
+ */
+export function validateParseRules(
+  rules: unknown
+): asserts rules is ParseRules {
+  if (!isPlainObject(rules) || Object.keys(rules).length === 0) {
+    throw new Error('--parse-rules must be a non-empty JSON object');
+  }
+}
 
 /**
  * Map from lowercase to correct camelCase format
@@ -161,6 +248,12 @@ export function parseScrapeOptions(options: any): ScrapeOptions {
     maxPages: options.maxPages,
     location,
     query: options.query,
+    networkUrls:
+      options.networkUrls !== undefined
+        ? parseNetworkUrls(options.networkUrls)
+        : undefined,
+    parseRules: options.parseRules,
+    linksIncludeText: options.linksIncludeText,
     profile,
     lockdown: options.lockdown,
     redactPII: options.redactPii ?? options.redactPII,

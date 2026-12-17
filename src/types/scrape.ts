@@ -8,12 +8,16 @@ export type ScrapeFormat =
   | 'rawHtml'
   | 'links'
   | 'images'
+  | 'emails'
+  | 'phoneNumbers'
   | 'screenshot'
   | 'summary'
   | 'changeTracking'
   | 'json'
   | 'attributes'
-  | 'branding';
+  | 'branding'
+  | 'network'
+  | 'parse';
 
 export interface ScrapeLocation {
   /** ISO 3166-1 alpha-2 country code (e.g., 'US', 'DE', 'BR') */
@@ -63,6 +67,12 @@ export interface ScrapeOptions {
   query?: string;
   /** JSON schema for json format */
   schema?: Record<string, unknown>;
+  /** URL glob patterns for the network format */
+  networkUrls?: string[];
+  /** CSS parse rules object for the parse format */
+  parseRules?: Record<string, unknown>;
+  /** Include anchor text with links (linksWithText) */
+  linksIncludeText?: boolean;
   /** Actions to run during scrape */
   actions?: Record<string, unknown>[];
   /** Proxy mode */

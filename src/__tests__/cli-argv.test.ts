@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('CLI argv parsing', () => {
@@ -181,6 +182,23 @@ describe('CLI argv parsing', () => {
     expect(result.stderr).toContain('firecrawl developer');
   });
 
+  testWithBuiltCli(
+    'rejects scrape-only network and parse formats in search',
+    () => {
+      for (const format of ['network', 'parse', 'markdown,network']) {
+        const result = spawnSync(
+          process.execPath,
+          [cliPath, 'search', 'tokio', '--scrape', '--scrape-formats', format],
+          { cwd: process.cwd(), encoding: 'utf8' }
+        );
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('not supported by search');
+        expect(result.stderr).toContain('firecrawl scrape');
+      }
+    }
+  );
+
   testWithBuiltCli('lists the research command in root help output', () => {
     const result = spawnSync(process.execPath, [cliPath, '--help'], {
       cwd: process.cwd(),
@@ -310,6 +328,224 @@ describe('CLI argv parsing', () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toContain('Usage: firecrawl setup');
       expect(result.stderr).not.toContain('unknown command');
+    }
+  );
+
+  testWithBuiltCli(
+    'documents network, parse, contacts, and links-include-text flags in scrape and batch-scrape help',
+    () => {
+      for (const cmd of ['scrape', 'batch-scrape']) {
+        const result = spawnSync(process.execPath, [cliPath, cmd, '--help'], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain('--network-urls');
+        expect(result.stdout).toContain('--parse-rules');
+        expect(result.stdout).toContain('--parse-rules-file');
+        expect(result.stdout).toContain('--links-include-text');
+        expect(result.stdout).toContain('emails');
+        expect(result.stdout).toContain('phoneNumbers');
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'parses repeatable --network-urls, --parse-rules-file, and --links-include-text without forcing markdown',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-parse-rules-'));
+      const rulesFile = join(dir, 'rules.json');
+      writeFileSync(rulesFile, JSON.stringify({ title: 'h1', href: 'a@href' }));
+      try {
+        const args = [
+          'scrape',
+          'https://example.com',
+          '--network-urls',
+          'https://api.example.com/*,https://cdn.example.com/*',
+          '--network-urls',
+          '*://ws.example.com/*',
+          '--parse-rules-file',
+          rulesFile,
+          '--links-include-text',
+        ];
+        const script = `
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          require('./dist/commands/scrape').handleScrapeCommand = async (opts) => {
+            console.log(JSON.stringify(opts));
+          };
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const result = spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        const parsed = JSON.parse(result.stdout.trim());
+        expect(parsed.formats).toBeUndefined();
+        expect(parsed.networkUrls).toEqual([
+          'https://api.example.com/*',
+          'https://cdn.example.com/*',
+          '*://ws.example.com/*',
+        ]);
+        expect(parsed.parseRules).toEqual({ title: 'h1', href: 'a@href' });
+        expect(parsed.linksIncludeText).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'rejects missing --network-urls, missing --parse-rules, and conflicting parse rule flags locally',
+    () => {
+      const cases: Array<[string[], string]> = [
+        [
+          ['scrape', 'https://example.com', '--format', 'network'],
+          'The network format requires --network-urls <urls>',
+        ],
+        [
+          ['scrape', 'https://example.com', '--format', 'parse'],
+          'The parse format requires --parse-rules <json> or --parse-rules-file <path>',
+        ],
+        [
+          [
+            'scrape',
+            'https://example.com',
+            '--parse-rules',
+            '{"title":"h1"}',
+            '--parse-rules-file',
+            './rules.json',
+          ],
+          'Use either --parse-rules or --parse-rules-file, not both',
+        ],
+        [
+          ['scrape', 'https://example.com', '--parse-rules', '{}'],
+          '--parse-rules must be a non-empty JSON object',
+        ],
+        [
+          ['scrape', 'https://example.com', '--network-urls', 'not-a-glob'],
+          'Invalid network URL pattern',
+        ],
+      ];
+
+      for (const [args, expectedError] of cases) {
+        const result = spawnSync(process.execPath, [cliPath, ...args], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(expectedError);
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'parses batch-scrape repeatable --network-urls, --parse-rules-file, and --links-include-text',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-batch-parse-rules-'));
+      const rulesFile = join(dir, 'rules.json');
+      writeFileSync(rulesFile, JSON.stringify({ title: 'h1' }));
+      try {
+        const args = [
+          'batch-scrape',
+          'https://example.com',
+          'https://example.org',
+          '--network-urls',
+          'https://api.example.com/*',
+          '--network-urls',
+          '*://cdn.example.com/*',
+          '--parse-rules-file',
+          rulesFile,
+          '--links-include-text',
+        ];
+        const script = `
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          require('./dist/utils/auth').ensureAuthenticated = async () => {};
+          require('./dist/commands/batch-scrape').handleBatchScrapeCommand = async (opts) => {
+            console.log(JSON.stringify(opts));
+          };
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const result = spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(0);
+        const parsed = JSON.parse(result.stdout.trim());
+        expect(parsed.urls).toEqual([
+          'https://example.com',
+          'https://example.org',
+        ]);
+        expect(parsed.networkUrls).toEqual([
+          'https://api.example.com/*',
+          '*://cdn.example.com/*',
+        ]);
+        expect(parsed.parseRules).toEqual({ title: 'h1' });
+        expect(parsed.linksIncludeText).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'rejects invalid batch-scrape network/parse flags locally before calling API',
+    () => {
+      const cases: Array<[string[], string]> = [
+        [
+          ['batch-scrape', 'https://example.com', '--format', 'network'],
+          'The network format requires --network-urls <urls>',
+        ],
+        [
+          ['batch-scrape', 'https://example.com', '--format', 'parse'],
+          'The parse format requires --parse-rules <json> or --parse-rules-file <path>',
+        ],
+        [
+          [
+            'batch-scrape',
+            'https://example.com',
+            '--parse-rules',
+            '{"title":"h1"}',
+            '--parse-rules-file',
+            './rules.json',
+          ],
+          'Use either --parse-rules or --parse-rules-file, not both',
+        ],
+        [
+          ['batch-scrape', 'https://example.com', '--parse-rules', '{}'],
+          '--parse-rules must be a non-empty JSON object',
+        ],
+        [
+          [
+            'batch-scrape',
+            'https://example.com',
+            '--network-urls',
+            'ftp://bad/*',
+          ],
+          'Invalid network URL pattern',
+        ],
+      ];
+
+      for (const [args, expectedError] of cases) {
+        const script = `
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          require('./dist/utils/auth').ensureAuthenticated = async () => {};
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const result = spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+          env: { ...process.env, FIRECRAWL_API_KEY: 'fc-test-key' },
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(expectedError);
+      }
     }
   );
 });

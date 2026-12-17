@@ -2,8 +2,18 @@
  * Tests for scrape command
  */
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { executeScrape } from '../../commands/scrape';
+import {
+  executeScrape,
+  handleAllScrapeCommand,
+  handleScrapeCommand,
+  resolveScrapeFormats,
+} from '../../commands/scrape';
+import { executeMap } from '../../commands/map';
+import { getStatus } from '../../commands/status';
 import { getClient, isKeylessMode, keylessRequest } from '../../utils/client';
 import { initializeConfig } from '../../utils/config';
 import { setupTest, teardownTest } from '../utils/mock-client';
@@ -18,6 +28,14 @@ vi.mock('../../utils/client', async () => {
     keylessRequest: vi.fn(),
   };
 });
+
+vi.mock('../../commands/map', () => ({
+  executeMap: vi.fn(),
+}));
+
+vi.mock('../../commands/status', () => ({
+  getStatus: vi.fn(),
+}));
 
 describe('executeScrape', () => {
   let mockClient: any;
@@ -517,6 +535,448 @@ describe('executeScrape', () => {
         formats: ['markdown', 'links', 'images'],
         integration: 'cli',
       });
+    });
+  });
+
+  describe('network, parse, contacts, and linksWithText formats', () => {
+    it('sends emails and phoneNumbers formats', async () => {
+      mockClient.scrape.mockResolvedValue({
+        emails: ['team@example.com'],
+        phoneNumbers: ['+1-555-0100'],
+      });
+
+      const result = await executeScrape({
+        url: 'https://example.com',
+        formats: ['emails', 'phoneNumbers'],
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockClient.scrape).toHaveBeenCalledWith('https://example.com', {
+        formats: ['emails', 'phoneNumbers'],
+        integration: 'cli',
+      });
+    });
+
+    it('adds network format object automatically when networkUrls is provided', async () => {
+      mockClient.scrape.mockResolvedValue({ network: [] });
+
+      const result = await executeScrape({
+        url: 'https://example.com',
+        networkUrls: ['https://api.example.com/*', '*://cdn.example.com/*'],
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockClient.scrape).toHaveBeenCalledWith('https://example.com', {
+        formats: [
+          {
+            type: 'network',
+            urls: ['https://api.example.com/*', '*://cdn.example.com/*'],
+          },
+        ],
+        integration: 'cli',
+      });
+    });
+
+    it('replaces explicit network format in place and appends when combined with other formats', async () => {
+      mockClient.scrape.mockResolvedValue({ markdown: '# Test', network: [] });
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['network', 'markdown'],
+        networkUrls: ['https://api.example.com/*'],
+      });
+
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: [
+            { type: 'network', urls: ['https://api.example.com/*'] },
+            'markdown',
+          ],
+          integration: 'cli',
+        }
+      );
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['markdown'],
+        networkUrls: ['https://api.example.com/*'],
+      });
+
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: [
+            'markdown',
+            { type: 'network', urls: ['https://api.example.com/*'] },
+          ],
+          integration: 'cli',
+        }
+      );
+    });
+
+    it('fails with a clear usage error when network format is requested without networkUrls', async () => {
+      const result = await executeScrape({
+        url: 'https://example.com',
+        formats: ['network'],
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: 'The network format requires --network-urls <urls>',
+      });
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+    });
+
+    it('fails with a clear error on invalid networkUrls', async () => {
+      const result = await executeScrape({
+        url: 'https://example.com',
+        networkUrls: ['not-a-glob'],
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('Invalid network URL pattern');
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+    });
+
+    it('adds parse format object automatically when parseRules is provided', async () => {
+      const rules = {
+        title: 'h1',
+        items: {
+          selector: '.card',
+          type: 'list',
+          output: { name: 'h2', href: 'a@href' },
+        },
+      };
+      mockClient.scrape.mockResolvedValue({
+        parsed: { title: 'Hi', items: [] },
+      });
+
+      const result = await executeScrape({
+        url: 'https://example.com',
+        parseRules: rules,
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockClient.scrape).toHaveBeenCalledWith('https://example.com', {
+        formats: [{ type: 'parse', rules }],
+        integration: 'cli',
+      });
+    });
+
+    it('replaces explicit parse format in place and appends when combined with markdown', async () => {
+      const rules = { title: 'h1' };
+      mockClient.scrape.mockResolvedValue({
+        markdown: '# Hi',
+        parsed: { title: 'Hi' },
+      });
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['parse', 'markdown'],
+        parseRules: rules,
+      });
+
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: [{ type: 'parse', rules }, 'markdown'],
+          integration: 'cli',
+        }
+      );
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['markdown'],
+        parseRules: rules,
+      });
+
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: ['markdown', { type: 'parse', rules }],
+          integration: 'cli',
+        }
+      );
+    });
+
+    it('fails with a clear usage error when parse format is requested without parseRules', async () => {
+      const result = await executeScrape({
+        url: 'https://example.com',
+        formats: ['parse'],
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error:
+          'The parse format requires --parse-rules <json> or --parse-rules-file <path>',
+      });
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+    });
+
+    it('fails with a clear error when parseRules is empty', async () => {
+      const result = await executeScrape({
+        url: 'https://example.com',
+        parseRules: {},
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: '--parse-rules must be a non-empty JSON object',
+      });
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+    });
+
+    it('adds or upgrades links format when linksIncludeText is true', async () => {
+      mockClient.scrape.mockResolvedValue({
+        links: ['https://example.com/a'],
+        linksWithText: [{ url: 'https://example.com/a', text: 'A' }],
+      });
+
+      await executeScrape({
+        url: 'https://example.com',
+        linksIncludeText: true,
+      });
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: [{ type: 'links', includeText: true }],
+          integration: 'cli',
+        }
+      );
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['markdown', 'links'],
+        linksIncludeText: true,
+      });
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: ['markdown', { type: 'links', includeText: true }],
+          integration: 'cli',
+        }
+      );
+
+      await executeScrape({
+        url: 'https://example.com',
+        formats: ['markdown'],
+        linksIncludeText: true,
+      });
+      expect(mockClient.scrape).toHaveBeenLastCalledWith(
+        'https://example.com',
+        {
+          formats: ['markdown', { type: 'links', includeText: true }],
+          integration: 'cli',
+        }
+      );
+    });
+
+    it('computes effectiveFormats matching resolved requestFormats', () => {
+      expect(
+        resolveScrapeFormats({
+          url: 'https://example.com',
+          formats: ['markdown'],
+          parseRules: { title: 'h1' },
+          networkUrls: ['https://api.example.com/*'],
+          linksIncludeText: true,
+        }).effectiveFormats
+      ).toEqual(['markdown', 'network', 'parse', 'links']);
+    });
+
+    it('outputs parsed, network, and linksWithText cleanly via handleScrapeCommand', async () => {
+      const stdoutSpy = vi
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+
+      try {
+        mockClient.scrape.mockResolvedValueOnce({
+          markdown: '# Hello',
+          parsed: { title: 'Hello' },
+        });
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['markdown'],
+          parseRules: { title: 'h1' },
+        });
+        expect(JSON.parse(String(stdoutSpy.mock.calls[0][0]))).toEqual({
+          markdown: '# Hello',
+          parsed: { title: 'Hello' },
+        });
+
+        stdoutSpy.mockClear();
+        const network = [
+          {
+            url: 'https://api.example.com/items',
+            status: 200,
+            contentType: 'application/json',
+            body: '{"ok":true}',
+            encoding: 'utf8',
+          },
+        ];
+        mockClient.scrape.mockResolvedValueOnce({
+          markdown: '# Hello',
+          network,
+        });
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['markdown'],
+          networkUrls: ['https://api.example.com/*'],
+        });
+        expect(mockClient.scrape).toHaveBeenLastCalledWith(
+          'https://example.com',
+          expect.objectContaining({
+            formats: [
+              'markdown',
+              { type: 'network', urls: ['https://api.example.com/*'] },
+            ],
+          })
+        );
+        expect(JSON.parse(String(stdoutSpy.mock.calls[0][0]))).toEqual({
+          markdown: '# Hello',
+          network,
+        });
+
+        stdoutSpy.mockClear();
+        mockClient.scrape.mockResolvedValueOnce({
+          links: ['https://example.com/a'],
+          linksWithText: [{ url: 'https://example.com/a', text: 'A' }],
+        });
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          linksIncludeText: true,
+        });
+        expect(JSON.parse(String(stdoutSpy.mock.calls[0][0]))).toEqual({
+          links: ['https://example.com/a'],
+          linksWithText: [{ url: 'https://example.com/a', text: 'A' }],
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('handleAllScrapeCommand', () => {
+    it('fails fast before calling executeMap when network or parse formats lack required flags', async () => {
+      const exitSpy = vi
+        .spyOn(process, 'exit')
+        .mockImplementation(() => undefined as never);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        await handleAllScrapeCommand(
+          'https://example.com',
+          { url: 'https://example.com', formats: ['network'] },
+          { yes: true }
+        );
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(errorSpy).toHaveBeenCalledWith(
+          'Error:',
+          'The network format requires --network-urls <urls>'
+        );
+        expect(executeMap).not.toHaveBeenCalled();
+
+        exitSpy.mockClear();
+        errorSpy.mockClear();
+
+        await handleAllScrapeCommand(
+          'https://example.com',
+          { url: 'https://example.com', formats: ['parse'] },
+          { yes: true }
+        );
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(errorSpy).toHaveBeenCalledWith(
+          'Error:',
+          'The parse format requires --parse-rules <json> or --parse-rules-file <path>'
+        );
+        expect(executeMap).not.toHaveBeenCalled();
+      } finally {
+        exitSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('writes files for flag-implied parse, network, linksWithText, emails, and phoneNumbers formats', async () => {
+      const origCwd = process.cwd();
+      const tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'firecrawl-download-test-')
+      );
+      const stderrSpy = vi
+        .spyOn(process.stderr, 'write')
+        .mockImplementation(() => true);
+
+      try {
+        process.chdir(tmpDir);
+        vi.mocked(executeMap).mockResolvedValue({
+          success: true,
+          data: { links: [{ url: 'https://example.com/about' }] },
+        } as any);
+        vi.mocked(getStatus).mockResolvedValue({
+          concurrency: { max: 2 },
+          credits: { remaining: 100 },
+        } as any);
+        mockClient.scrape.mockResolvedValue({
+          emails: ['hello@example.com'],
+          phoneNumbers: ['+1-555-0100'],
+          links: ['https://example.com/contact'],
+          linksWithText: [
+            { url: 'https://example.com/contact', text: 'Contact' },
+          ],
+          parsed: { heading: 'About' },
+          network: [
+            {
+              url: 'https://api.example.com/v1',
+              status: 200,
+              body: '{}',
+              encoding: 'utf8',
+            },
+          ],
+        });
+
+        await handleAllScrapeCommand(
+          'https://example.com',
+          {
+            url: 'https://example.com',
+            formats: ['emails', 'phoneNumbers'],
+            parseRules: { heading: 'h1' },
+            networkUrls: ['https://api.example.com/*'],
+            linksIncludeText: true,
+          },
+          { yes: true }
+        );
+
+        const outDir = path.join(tmpDir, '.firecrawl', 'example.com', 'about');
+        expect(fs.readFileSync(path.join(outDir, 'emails.txt'), 'utf-8')).toBe(
+          'hello@example.com'
+        );
+        expect(
+          fs.readFileSync(path.join(outDir, 'phone-numbers.txt'), 'utf-8')
+        ).toBe('+1-555-0100');
+        expect(
+          JSON.parse(
+            fs.readFileSync(path.join(outDir, 'links-with-text.json'), 'utf-8')
+          )
+        ).toEqual([{ url: 'https://example.com/contact', text: 'Contact' }]);
+        expect(
+          JSON.parse(fs.readFileSync(path.join(outDir, 'parsed.json'), 'utf-8'))
+        ).toEqual({ heading: 'About' });
+        expect(
+          JSON.parse(
+            fs.readFileSync(path.join(outDir, 'network.json'), 'utf-8')
+          )
+        ).toEqual([
+          {
+            url: 'https://api.example.com/v1',
+            status: 200,
+            body: '{}',
+            encoding: 'utf8',
+          },
+        ]);
+      } finally {
+        process.chdir(origCwd);
+        stderrSpy.mockRestore();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 });

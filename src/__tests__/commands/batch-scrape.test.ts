@@ -440,4 +440,141 @@ describe('executeBatchScrape', () => {
       expect(mockClient.cancelBatchScrape).not.toHaveBeenCalled();
     });
   });
+
+  describe('network, parse, contacts, and linksWithText formats', () => {
+    it('supports emails and phoneNumbers in --format', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: 'u' });
+
+      await executeBatchScrape({
+        urls: URLS,
+        format: 'emails,phoneNumbers',
+      });
+
+      expect(
+        mockClient.startBatchScrape.mock.calls[0][1].options.formats
+      ).toEqual(['emails', 'phoneNumbers']);
+    });
+
+    it('adds network format when networkUrls is provided and replaces explicit network format', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: 'u' });
+
+      await executeBatchScrape({
+        urls: URLS,
+        networkUrls: ['https://api.example.com/*'],
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[0][1].options.formats
+      ).toEqual([{ type: 'network', urls: ['https://api.example.com/*'] }]);
+
+      await executeBatchScrape({
+        urls: URLS,
+        format: 'network,markdown',
+        networkUrls: ['https://api.example.com/*'],
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[1][1].options.formats
+      ).toEqual([
+        { type: 'network', urls: ['https://api.example.com/*'] },
+        'markdown',
+      ]);
+    });
+
+    it('rejects network format without networkUrls', async () => {
+      const result = await executeBatchScrape({
+        urls: URLS,
+        format: 'network',
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: 'The network format requires --network-urls <urls>',
+      });
+      expect(mockClient.startBatchScrape).not.toHaveBeenCalled();
+    });
+
+    it('adds parse format when parseRules is provided and replaces explicit parse format', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: 'u' });
+      const rules = { title: 'h1', href: 'a@href' };
+
+      await executeBatchScrape({
+        urls: URLS,
+        parseRules: rules,
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[0][1].options.formats
+      ).toEqual([{ type: 'parse', rules }]);
+
+      await executeBatchScrape({
+        urls: URLS,
+        format: 'markdown,parse',
+        parseRules: rules,
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[1][1].options.formats
+      ).toEqual(['markdown', { type: 'parse', rules }]);
+    });
+
+    it('rejects parse format without parseRules', async () => {
+      const result = await executeBatchScrape({
+        urls: URLS,
+        format: 'parse',
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error:
+          'The parse format requires --parse-rules <json> or --parse-rules-file <path>',
+      });
+      expect(mockClient.startBatchScrape).not.toHaveBeenCalled();
+    });
+
+    it('adds or upgrades links format when linksIncludeText is true', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: 'u' });
+
+      await executeBatchScrape({
+        urls: URLS,
+        linksIncludeText: true,
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[0][1].options.formats
+      ).toEqual([{ type: 'links', includeText: true }]);
+
+      await executeBatchScrape({
+        urls: URLS,
+        format: 'markdown,links',
+        linksIncludeText: true,
+      });
+      expect(
+        mockClient.startBatchScrape.mock.calls[1][1].options.formats
+      ).toEqual(['markdown', { type: 'links', includeText: true }]);
+    });
+
+    it('overrides scrape-options network/parse/links objects cleanly', async () => {
+      mockClient.startBatchScrape.mockResolvedValue({ id: JOB_ID, url: 'u' });
+
+      await executeBatchScrape({
+        urls: URLS,
+        networkUrls: ['https://api.example.com/v2/*'],
+        parseRules: { price: '.price' },
+        linksIncludeText: true,
+        scrapeOptions: {
+          formats: [
+            'markdown',
+            { type: 'network', urls: ['https://api.example.com/v1/*'] },
+            { type: 'parse', rules: { title: 'h1' } },
+            'links',
+          ],
+        },
+      });
+
+      expect(
+        mockClient.startBatchScrape.mock.calls[0][1].options.formats
+      ).toEqual([
+        'markdown',
+        { type: 'network', urls: ['https://api.example.com/v2/*'] },
+        { type: 'parse', rules: { price: '.price' } },
+        { type: 'links', includeText: true },
+      ]);
+    });
+  });
 });

@@ -5,6 +5,8 @@
 import type { ScrapeFormat } from './scrape';
 
 export type SearchSource = 'web' | 'images' | 'news' | 'alexandria';
+/** Scrape formats usable with search; network and parse need scrape-only options. */
+export type SearchScrapeFormat = Exclude<ScrapeFormat, 'network' | 'parse'>;
 export type SearchCategory = 'research' | 'pdf' | 'developer' | 'gov';
 
 export interface SearchOptions {
@@ -45,7 +47,7 @@ export interface SearchOptions {
   /** Enable scraping of search results */
   scrape?: boolean;
   /** Scrape formats when scraping is enabled */
-  scrapeFormats?: ScrapeFormat[];
+  scrapeFormats?: SearchScrapeFormat[];
   /** Only main content when scraping */
   onlyMainContent?: boolean;
 }

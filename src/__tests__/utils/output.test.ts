@@ -473,5 +473,228 @@ describe('Output Utilities', () => {
       const parsed = JSON.parse(output);
       expect(parsed.markdown).toBe('# Test');
     });
+
+    it('should output newline-separated emails for single emails format', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { emails: ['hello@example.com', 'support@example.com'] },
+        },
+        ['emails']
+      );
+
+      expect(stdoutWriteSpy).toHaveBeenCalledWith(
+        'hello@example.com\nsupport@example.com\n'
+      );
+    });
+
+    it('should output JSON for single emails format when --json is true', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { emails: ['hello@example.com'] },
+        },
+        ['emails'],
+        undefined,
+        false,
+        true
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        emails: ['hello@example.com'],
+      });
+    });
+
+    it('should output newline-separated phone numbers for single phoneNumbers format', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { phoneNumbers: ['+1-555-0100', '+1-555-0199'] },
+        },
+        ['phoneNumbers']
+      );
+
+      expect(stdoutWriteSpy).toHaveBeenCalledWith('+1-555-0100\n+1-555-0199\n');
+    });
+
+    it('should write nothing to stdout for empty emails or phoneNumbers arrays', () => {
+      handleScrapeOutput({ success: true, data: { emails: [] } }, ['emails']);
+      handleScrapeOutput({ success: true, data: { phoneNumbers: [] } }, [
+        'phoneNumbers',
+      ]);
+
+      expect(stdoutWriteSpy).not.toHaveBeenCalled();
+    });
+
+    it('should fall back to JSON instead of crashing on non-string emails/phoneNumbers values', () => {
+      handleScrapeOutput(
+        { success: true, data: { emails: { unexpected: true } } },
+        ['emails']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        emails: { unexpected: true },
+      });
+    });
+
+    it('should output JSON for emails and phoneNumbers multi-format', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            emails: ['hello@example.com'],
+            phoneNumbers: ['+1-555-0100'],
+            metadata: { title: 'Contact' },
+          },
+        },
+        ['emails', 'phoneNumbers']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        emails: ['hello@example.com'],
+        phoneNumbers: ['+1-555-0100'],
+        metadata: { title: 'Contact' },
+      });
+    });
+
+    it('should output data.parsed as JSON for single parse format', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            parsed: { title: 'Example', items: ['one', 'two'] },
+            metadata: { title: 'Example' },
+          },
+        },
+        ['parse']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        parsed: { title: 'Example', items: ['one', 'two'] },
+        metadata: { title: 'Example' },
+      });
+    });
+
+    it('should surface data.parsed in multi-format output instead of dropping it', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            markdown: '# Example',
+            parsed: { title: 'Example' },
+            metadata: { title: 'Example' },
+          },
+        },
+        ['markdown', 'parse']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        markdown: '# Example',
+        parsed: { title: 'Example' },
+        metadata: { title: 'Example' },
+      });
+    });
+
+    it('should output data.network as JSON for single and multi-format output', () => {
+      const network = [
+        {
+          url: 'https://api.example.com/v1/items',
+          status: 200,
+          contentType: 'application/json',
+          body: '{"ok":true}',
+          encoding: 'utf8',
+        },
+      ];
+
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { network, metadata: { title: 'App' } },
+        },
+        ['network']
+      );
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        network,
+        metadata: { title: 'App' },
+      });
+
+      stdoutWriteSpy.mockClear();
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { markdown: '# App', network, metadata: { title: 'App' } },
+        },
+        ['markdown', 'network']
+      );
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        markdown: '# App',
+        network,
+        metadata: { title: 'App' },
+      });
+    });
+
+    it('should output JSON with linksWithText when single links format includes linksWithText', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            links: ['https://example.com/about'],
+            linksWithText: [
+              { url: 'https://example.com/about', text: 'About Us' },
+            ],
+            metadata: { title: 'Home' },
+          },
+        },
+        ['links']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        links: ['https://example.com/about'],
+        linksWithText: [{ url: 'https://example.com/about', text: 'About Us' }],
+        metadata: { title: 'Home' },
+      });
+    });
+
+    it('should output JSON when linksWithText is an empty array', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            links: [],
+            linksWithText: [],
+          },
+        },
+        ['links']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        links: [],
+        linksWithText: [],
+      });
+    });
+
+    it('should preserve linksWithText alongside links in multi-format output', () => {
+      handleScrapeOutput(
+        {
+          success: true,
+          data: {
+            markdown: '# Home',
+            links: ['https://example.com/about'],
+            linksWithText: [
+              { url: 'https://example.com/about', text: 'About Us' },
+            ],
+            metadata: { title: 'Home' },
+          },
+        },
+        ['markdown', 'links']
+      );
+
+      expect(JSON.parse(stdoutWriteSpy.mock.calls[0][0])).toEqual({
+        markdown: '# Home',
+        links: ['https://example.com/about'],
+        linksWithText: [{ url: 'https://example.com/about', text: 'About Us' }],
+        metadata: { title: 'Home' },
+      });
+    });
   });
 });

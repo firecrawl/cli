@@ -351,46 +351,54 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 
 #### Scrape Options
 
-| Option                     | Description                                            |
-| -------------------------- | ------------------------------------------------------ |
-| `-f, --format <formats>`   | Output format(s), comma-separated                      |
-| `-H, --html`               | Shortcut for `--format html`                           |
-| `-S, --summary`            | Shortcut for `--format summary`                        |
-| `--only-main-content`      | Extract only main content (the default)                |
-| `--full-page`              | Keep the whole page, including navs and footers        |
-| `--wait-for <ms>`          | Wait time before scraping (for JS-rendered content)    |
-| `--screenshot`             | Take a screenshot                                      |
-| `--full-page-screenshot`   | Take a full page screenshot                            |
-| `--include-tags <tags>`    | Only include specific HTML tags                        |
-| `--exclude-tags <tags>`    | Exclude specific HTML tags                             |
-| `--max-age <milliseconds>` | Maximum age of cached content in milliseconds          |
-| `--lockdown`               | Enable lockdown mode for the scrape                    |
-| `--redact-pii`             | Redact personally identifiable information from output |
-| `--schema <json>`          | JSON schema for structured extraction                  |
-| `--schema-file <path>`     | Path to JSON schema file for structured extraction     |
-| `--actions <json>`         | JSON actions array to run during scrape                |
-| `--actions-file <path>`    | Path to JSON actions file                              |
-| `--proxy <proxy>`          | Proxy mode for scraping (for example, `auto`, `basic`) |
-| `-o, --output <path>`      | Save output to file                                    |
-| `--json`                   | Output as JSON format                                  |
-| `--pretty`                 | Pretty print JSON output                               |
-| `--timing`                 | Show request timing info                               |
+| Option                      | Description                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `-f, --format <formats>`    | Output format(s), comma-separated                                             |
+| `-H, --html`                | Shortcut for `--format html`                                                  |
+| `-S, --summary`             | Shortcut for `--format summary`                                               |
+| `--only-main-content`       | Extract only main content (the default)                                       |
+| `--full-page`               | Keep the whole page, including navs and footers                               |
+| `--wait-for <ms>`           | Wait time before scraping (for JS-rendered content)                           |
+| `--screenshot`              | Take a screenshot                                                             |
+| `--full-page-screenshot`    | Take a full page screenshot                                                   |
+| `--include-tags <tags>`     | Only include specific HTML tags                                               |
+| `--exclude-tags <tags>`     | Exclude specific HTML tags                                                    |
+| `--max-age <milliseconds>`  | Maximum age of cached content in milliseconds                                 |
+| `--lockdown`                | Enable lockdown mode for the scrape                                           |
+| `--redact-pii`              | Redact personally identifiable information from output                        |
+| `--schema <json>`           | JSON schema for structured extraction                                         |
+| `--schema-file <path>`      | Path to JSON schema file for structured extraction                            |
+| `--network-urls <urls>`     | URL glob pattern(s) for network response capture (comma-separated/repeatable) |
+| `--parse-rules <json>`      | JSON object of CSS parse rules for deterministic extraction                   |
+| `--parse-rules-file <path>` | Path to JSON file of CSS parse rules                                          |
+| `--links-include-text`      | Include anchor text alongside link URLs in `linksWithText`                    |
+| `--actions <json>`          | JSON actions array to run during scrape                                       |
+| `--actions-file <path>`     | Path to JSON actions file                                                     |
+| `--proxy <proxy>`           | Proxy mode for scraping (for example, `auto`, `basic`)                        |
+| `-o, --output <path>`       | Save output to file                                                           |
+| `--json`                    | Output as JSON format                                                         |
+| `--pretty`                  | Pretty print JSON output                                                      |
+| `--timing`                  | Show request timing info                                                      |
 
 #### Available Formats
 
-| Format           | Description                  |
-| ---------------- | ---------------------------- |
-| `markdown`       | Clean markdown (default)     |
-| `html`           | Cleaned HTML                 |
-| `rawHtml`        | Original HTML                |
-| `links`          | All links on the page        |
-| `images`         | All images on the page       |
-| `screenshot`     | Screenshot as base64         |
-| `summary`        | AI-generated summary         |
-| `json`           | Structured JSON extraction   |
-| `changeTracking` | Track changes on the page    |
-| `attributes`     | Page attributes and metadata |
-| `branding`       | Brand identity extraction    |
+| Format           | Description                                                                     |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `markdown`       | Clean markdown (default)                                                        |
+| `html`           | Cleaned HTML                                                                    |
+| `rawHtml`        | Original HTML                                                                   |
+| `links`          | All links on the page                                                           |
+| `images`         | All images on the page                                                          |
+| `emails`         | Email addresses extracted from the page                                         |
+| `phoneNumbers`   | Phone numbers extracted from the page                                           |
+| `screenshot`     | Screenshot as base64                                                            |
+| `summary`        | AI-generated summary                                                            |
+| `json`           | Structured JSON extraction                                                      |
+| `changeTracking` | Track changes on the page                                                       |
+| `attributes`     | Page attributes and metadata                                                    |
+| `branding`       | Brand identity extraction                                                       |
+| `network`        | Captured network responses (requires `--network-urls`)                          |
+| `parse`          | Deterministic CSS extraction (requires `--parse-rules` or `--parse-rules-file`) |
 
 #### Examples
 
@@ -835,30 +843,34 @@ firecrawl batch-scrape <job-id> --cancel
 
 #### Batch Scrape Options
 
-| Option                         | Description                                     |
-| ------------------------------ | ----------------------------------------------- |
-| `--urls-file <path>`           | File with one URL per line                      |
-| `-f, --format <formats>`       | Output format(s), comma-separated               |
-| `--only-main-content`          | Extract only main content (the default)         |
-| `--full-page`                  | Keep the whole page, including navs and footers |
-| `--wait-for <ms>`              | Wait time before scraping each page             |
-| `--max-age <milliseconds>`     | Maximum age of cached content in milliseconds   |
-| `--schema <json>`              | JSON schema for extraction (adds `json` format) |
-| `--schema-file <path>`         | Path to JSON schema file                        |
-| `--prompt <text>`              | Extraction prompt (adds `json` format)          |
-| `--scrape-options <json>`      | JSON scrape options applied to every URL        |
-| `--scrape-options-file <path>` | Path to scrape options JSON file                |
-| `--wait`                       | Wait for the job to complete                    |
-| `--progress`                   | Show progress while waiting                     |
-| `--timeout <seconds>`          | Timeout when waiting                            |
-| `--poll-interval <seconds>`    | Status check interval (default: 2)              |
-| `--webhook <url-or-json>`      | Webhook URL or configuration                    |
-| `--max-concurrency <n>`        | Max concurrent scrapes for this job             |
-| `--ignore-invalid-urls`        | Skip invalid URLs instead of failing the job    |
-| `--status`                     | Check status of a job by job ID                 |
-| `--cancel`                     | Cancel an active job by job ID                  |
-| `-o, --output <path>`          | Save output to file                             |
-| `--pretty`                     | Pretty print JSON output                        |
+| Option                         | Description                                                     |
+| ------------------------------ | --------------------------------------------------------------- |
+| `--urls-file <path>`           | File with one URL per line                                      |
+| `-f, --format <formats>`       | Output format(s), comma-separated                               |
+| `--only-main-content`          | Extract only main content (the default)                         |
+| `--full-page`                  | Keep the whole page, including navs and footers                 |
+| `--wait-for <ms>`              | Wait time before scraping each page                             |
+| `--max-age <milliseconds>`     | Maximum age of cached content in milliseconds                   |
+| `--schema <json>`              | JSON schema for extraction (adds `json` format)                 |
+| `--schema-file <path>`         | Path to JSON schema file                                        |
+| `--prompt <text>`              | Extraction prompt (adds `json` format)                          |
+| `--network-urls <urls>`        | URL glob pattern(s) for network capture (adds `network` format) |
+| `--parse-rules <json>`         | JSON object of CSS parse rules (adds `parse` format)            |
+| `--parse-rules-file <path>`    | Path to JSON file of CSS parse rules (adds `parse` format)      |
+| `--links-include-text`         | Include anchor text alongside URLs in `linksWithText`           |
+| `--scrape-options <json>`      | JSON scrape options applied to every URL                        |
+| `--scrape-options-file <path>` | Path to scrape options JSON file                                |
+| `--wait`                       | Wait for the job to complete                                    |
+| `--progress`                   | Show progress while waiting                                     |
+| `--timeout <seconds>`          | Timeout when waiting                                            |
+| `--poll-interval <seconds>`    | Status check interval (default: 2)                              |
+| `--webhook <url-or-json>`      | Webhook URL or configuration                                    |
+| `--max-concurrency <n>`        | Max concurrent scrapes for this job                             |
+| `--ignore-invalid-urls`        | Skip invalid URLs instead of failing the job                    |
+| `--status`                     | Check status of a job by job ID                                 |
+| `--cancel`                     | Cancel an active job by job ID                                  |
+| `-o, --output <path>`          | Save output to file                                             |
+| `--pretty`                     | Pretty print JSON output                                        |
 
 #### Examples
 

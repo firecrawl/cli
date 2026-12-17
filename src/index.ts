@@ -85,7 +85,10 @@ import {
   onlyMainContentFlag,
   parseCrawlDelay,
   parseMaxPages,
+  parseNetworkUrls,
   parseScrapeOptions,
+  validateNetworkUrls,
+  validateParseRules,
 } from './utils/options';
 import { isJobId } from './utils/job';
 import { ensureAuthenticated, printBanner } from './utils/auth';
@@ -100,8 +103,11 @@ import { detectInstallChannel } from './utils/install-channel';
 import { handleUpdateCommand } from './commands/update';
 import { maybeShowSkillUpdateNotice } from './utils/skill-update-notice';
 import packageJson from '../package.json';
-import type { SearchSource, SearchCategory } from './types/search';
-import type { ScrapeFormat } from './types/scrape';
+import type {
+  SearchSource,
+  SearchCategory,
+  SearchScrapeFormat,
+} from './types/search';
 import type { RelatedPapersOptions } from './types/research';
 import type { AgentExchangeOptions, AgentWebhookConfig } from 'firecrawl';
 import { createListCommand, createAlexandriaCommand } from './commands/list';
@@ -410,7 +416,7 @@ function createScrapeCommand(): Command {
     .option('-H, --html', 'Output raw HTML (shortcut for --format html)')
     .option(
       '-f, --format <formats>',
-      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding. Single format outputs raw content; multiple formats output JSON.'
+      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, screenshot, summary, changeTracking, json, attributes, branding, network, parse. Single format outputs raw content; multiple formats output JSON.'
     )
     .option(
       '--max-pages <number>',
@@ -481,6 +487,28 @@ function createScrapeCommand(): Command {
     )
     .option('--schema <json>', 'JSON schema for structured extraction')
     .option('--schema-file <path>', 'Path to JSON schema file')
+    .addOption(
+      new Option(
+        '--network-urls <urls>',
+        'URL glob pattern(s) for network response capture (comma-separated or repeatable; adds the network format)'
+      ).argParser((value: string, previous: string[] = []) => [
+        ...previous,
+        value,
+      ])
+    )
+    .option(
+      '--parse-rules <json>',
+      'JSON object of CSS parse rules for deterministic extraction (adds the parse format)'
+    )
+    .option(
+      '--parse-rules-file <path>',
+      'Path to JSON file of CSS parse rules (adds the parse format)'
+    )
+    .option(
+      '--links-include-text',
+      'Include anchor text alongside link URLs in linksWithText (adds or upgrades the links format)',
+      false
+    )
     .option('--actions <json>', 'JSON actions array to run during scrape')
     .option('--actions-file <path>', 'Path to JSON actions file')
     .option('--proxy <proxy>', 'Proxy mode for scraping (e.g., auto, basic)')
@@ -496,10 +524,34 @@ function createScrapeCommand(): Command {
 
       let schema: Record<string, unknown> | undefined;
       let actions: Record<string, unknown>[] | undefined;
+      let parseRules: Record<string, unknown> | undefined;
+      let networkUrls: string[] | undefined;
 
       try {
         schema = parseJsonObject(options.schema, undefined, '--schema');
         actions = parseJsonArray(options.actions, undefined, '--actions');
+        if (
+          options.parseRules !== undefined &&
+          options.parseRulesFile !== undefined
+        ) {
+          throw new Error(
+            'Use either --parse-rules or --parse-rules-file, not both'
+          );
+        }
+        parseRules =
+          parseJsonObject(options.parseRules, undefined, '--parse-rules') ??
+          parseJsonObject(
+            undefined,
+            options.parseRulesFile,
+            '--parse-rules-file'
+          );
+        if (parseRules !== undefined) {
+          validateParseRules(parseRules);
+        }
+        if (options.networkUrls !== undefined) {
+          networkUrls = parseNetworkUrls(options.networkUrls);
+          validateNetworkUrls(networkUrls);
+        }
       } catch (error) {
         if (error instanceof Error) {
           console.error('Error:', error.message);
@@ -523,7 +575,7 @@ function createScrapeCommand(): Command {
       }
 
       // Determine format
-      let format: string;
+      let format: string | undefined;
       if (positionalFormats.length > 0) {
         format = positionalFormats.join(',');
       } else if (options.html) {
@@ -532,7 +584,11 @@ function createScrapeCommand(): Command {
         format = 'summary';
       } else if (options.format) {
         format = options.format;
-      } else {
+      } else if (
+        networkUrls === undefined &&
+        parseRules === undefined &&
+        !options.linksIncludeText
+      ) {
         format = 'markdown';
       }
 
@@ -540,6 +596,8 @@ function createScrapeCommand(): Command {
         ...options,
         url: urls[0],
         format,
+        networkUrls,
+        parseRules,
       });
       const scrapeOptionsWithExtensions = {
         ...scrapeOptions,
@@ -597,7 +655,7 @@ function createDownloadCommand(): Command {
     .option('--allow-subdomains', 'Include subdomains', false)
     .option(
       '-f, --format <formats>',
-      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, summary, json'
+      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, summary, json'
     )
     .option('-H, --html', 'Download as HTML (shortcut for --format html)')
     .option(
@@ -844,7 +902,7 @@ function createBatchScrapeCommand(): Command {
     )
     .option(
       '-f, --format <formats>',
-      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding'
+      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, screenshot, summary, changeTracking, json, attributes, branding, network, parse'
     )
     .option(
       '--only-main-content',
@@ -872,6 +930,28 @@ function createBatchScrapeCommand(): Command {
     .option(
       '--prompt <text>',
       'Extraction prompt for the json format (adds the json format)'
+    )
+    .addOption(
+      new Option(
+        '--network-urls <urls>',
+        'URL glob pattern(s) for network response capture (comma-separated or repeatable; adds the network format)'
+      ).argParser((value: string, previous: string[] = []) => [
+        ...previous,
+        value,
+      ])
+    )
+    .option(
+      '--parse-rules <json>',
+      'JSON object of CSS parse rules for deterministic extraction (adds the parse format)'
+    )
+    .option(
+      '--parse-rules-file <path>',
+      'Path to JSON file of CSS parse rules (adds the parse format)'
+    )
+    .option(
+      '--links-include-text',
+      'Include anchor text alongside link URLs in linksWithText (adds or upgrades the links format)',
+      false
     )
     .option(
       '--scrape-options <json>',
@@ -918,6 +998,8 @@ function createBatchScrapeCommand(): Command {
 
       let urls: string[] = [];
       let schema: Record<string, unknown> | undefined;
+      let parseRules: Record<string, unknown> | undefined;
+      let networkUrls: string[] | undefined;
       let scrapeOptions: Record<string, unknown> | undefined;
       let webhook: string | Record<string, unknown> | undefined;
 
@@ -928,6 +1010,28 @@ function createBatchScrapeCommand(): Command {
         schema =
           parseJsonObject(options.schema, undefined, '--schema') ??
           parseJsonObject(undefined, options.schemaFile, '--schema-file');
+        if (
+          options.parseRules !== undefined &&
+          options.parseRulesFile !== undefined
+        ) {
+          throw new Error(
+            'Use either --parse-rules or --parse-rules-file, not both'
+          );
+        }
+        parseRules =
+          parseJsonObject(options.parseRules, undefined, '--parse-rules') ??
+          parseJsonObject(
+            undefined,
+            options.parseRulesFile,
+            '--parse-rules-file'
+          );
+        if (parseRules !== undefined) {
+          validateParseRules(parseRules);
+        }
+        if (options.networkUrls !== undefined) {
+          networkUrls = parseNetworkUrls(options.networkUrls);
+          validateNetworkUrls(networkUrls);
+        }
         scrapeOptions =
           parseJsonObject(
             options.scrapeOptions,
@@ -967,6 +1071,9 @@ function createBatchScrapeCommand(): Command {
         maxAge: options.maxAge,
         schema,
         prompt: options.prompt,
+        networkUrls,
+        parseRules,
+        linksIncludeText: options.linksIncludeText,
         scrapeOptions,
         webhook,
         maxConcurrency: options.maxConcurrency,
@@ -1061,7 +1168,7 @@ function createParseCommand(): Command {
     .option('-H, --html', 'Output raw HTML (shortcut for --format html)')
     .option(
       '-f, --format <formats>',
-      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links"). Available: markdown, html, rawHtml, links, images, summary, json, attributes. Single format outputs raw content; multiple formats output JSON.'
+      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links"). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, summary, json, attributes. Single format outputs raw content; multiple formats output JSON.'
     )
     .option(
       '--only-main-content',
@@ -1290,11 +1397,21 @@ function createSearchCommand(): Command {
       }
 
       // Parse scrape formats
-      let scrapeFormats: ScrapeFormat[] | undefined;
+      let scrapeFormats: SearchScrapeFormat[] | undefined;
       if (options.scrapeFormats) {
-        scrapeFormats = options.scrapeFormats
+        const requested: string[] = options.scrapeFormats
           .split(',')
-          .map((f: string) => f.trim()) as ScrapeFormat[];
+          .map((f: string) => f.trim());
+        const unsupported = requested.filter(
+          (f) => f === 'network' || f === 'parse'
+        );
+        if (unsupported.length > 0) {
+          console.error(
+            `Error: The ${unsupported.join(', ')} format${unsupported.length > 1 ? 's are' : ' is'} not supported by search. Use \`firecrawl scrape\` with --network-urls or --parse-rules instead.`
+          );
+          process.exit(1);
+        }
+        scrapeFormats = requested as SearchScrapeFormat[];
       }
 
       const searchOptions = {

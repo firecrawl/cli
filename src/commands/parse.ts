@@ -71,6 +71,12 @@ function outputTiming(
   console.error('Timing:', JSON.stringify(info, null, 2));
 }
 
+function isParseEndpointFormat(
+  format: ScrapeFormat
+): format is Exclude<ScrapeFormat, 'network' | 'parse'> {
+  return format !== 'network' && format !== 'parse';
+}
+
 /**
  * Build the `formats` array sent to the API (mirrors scrape's behavior).
  */
@@ -78,7 +84,8 @@ function buildFormats(options: ParseOptions): FormatOption[] {
   const formats: FormatOption[] = [];
 
   if (options.formats && options.formats.length > 0) {
-    formats.push(...options.formats);
+    // network and parse are scrape-only; executeParse rejects them up front.
+    formats.push(...options.formats.filter(isParseEndpointFormat));
   }
 
   if (options.query) {
@@ -127,6 +134,19 @@ function buildOptionsPayload(options: ParseOptions): Record<string, unknown> {
 export async function executeParse(
   options: ParseOptions
 ): Promise<ParseResult> {
+  if (options.formats?.includes('network')) {
+    return {
+      success: false,
+      error: 'The network format is not supported by firecrawl parse',
+    };
+  }
+  if (options.formats?.includes('parse')) {
+    return {
+      success: false,
+      error: 'The parse format is not supported by firecrawl parse',
+    };
+  }
+
   const filePath = path.resolve(options.file);
 
   if (!fs.existsSync(filePath)) {

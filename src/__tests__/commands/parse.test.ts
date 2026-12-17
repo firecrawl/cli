@@ -93,4 +93,30 @@ describe('executeParse', () => {
       Authorization: 'Bearer fc-test-key',
     });
   });
+
+  it('rejects unsupported network and parse formats before reading or uploading', async () => {
+    // A missing file would produce a "File not found" error if the format
+    // check ran after the file existence check.
+    const missingPath = path.join(tmpDir, 'does-not-exist.html');
+
+    const networkResult = await executeParse({
+      file: missingPath,
+      formats: ['network'],
+    });
+    expect(networkResult).toEqual({
+      success: false,
+      error: 'The network format is not supported by firecrawl parse',
+    });
+
+    const parseResult = await executeParse({
+      file: missingPath,
+      formats: ['parse'],
+    });
+    expect(parseResult).toEqual({
+      success: false,
+      error: 'The parse format is not supported by firecrawl parse',
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });

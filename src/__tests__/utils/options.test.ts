@@ -7,7 +7,10 @@ import {
   parseCrawlDelay,
   parseFormats,
   parseMaxPages,
+  parseNetworkUrls,
   parseScrapeOptions,
+  validateNetworkUrls,
+  validateParseRules,
 } from '../../utils/options';
 
 describe('Option Parsing Utilities', () => {
@@ -55,6 +58,26 @@ describe('Option Parsing Utilities', () => {
 
       it('should parse single attributes format', () => {
         expect(parseFormats('attributes')).toEqual(['attributes']);
+      });
+
+      it('should parse single emails format', () => {
+        expect(parseFormats('emails')).toEqual(['emails']);
+      });
+
+      it('should parse single phoneNumbers format', () => {
+        expect(parseFormats('phoneNumbers')).toEqual(['phoneNumbers']);
+        expect(parseFormats('phonenumbers')).toEqual(['phoneNumbers']);
+        expect(parseFormats('PHONENUMBERS')).toEqual(['phoneNumbers']);
+      });
+
+      it('should parse single network format', () => {
+        expect(parseFormats('network')).toEqual(['network']);
+        expect(parseFormats('NETWORK')).toEqual(['network']);
+      });
+
+      it('should parse single parse format', () => {
+        expect(parseFormats('parse')).toEqual(['parse']);
+        expect(parseFormats('PARSE')).toEqual(['parse']);
       });
     });
 
@@ -454,6 +477,154 @@ describe('Option Parsing Utilities', () => {
         languages: ['en', 'es', 'fr'],
       });
     });
+
+    it('should parse networkUrls, parseRules, and linksIncludeText', () => {
+      const result = parseScrapeOptions({
+        url: 'https://example.com',
+        networkUrls: 'https://api.example.com/*, *://cdn.example.com/*',
+        parseRules: { title: 'h1' },
+        linksIncludeText: true,
+      });
+
+      expect(result.networkUrls).toEqual([
+        'https://api.example.com/*',
+        '*://cdn.example.com/*',
+      ]);
+      expect(result.parseRules).toEqual({ title: 'h1' });
+      expect(result.linksIncludeText).toBe(true);
+    });
+  });
+
+  describe('parseNetworkUrls & validateNetworkUrls', () => {
+    it('parses single, comma-separated, and repeatable URL patterns', () => {
+      expect(parseNetworkUrls('https://api.example.com/*')).toEqual([
+        'https://api.example.com/*',
+      ]);
+      expect(
+        parseNetworkUrls(
+          'https://api.example.com/*, http://cdn.example.com/*,*://assets.example.com/*'
+        )
+      ).toEqual([
+        'https://api.example.com/*',
+        'http://cdn.example.com/*',
+        '*://assets.example.com/*',
+      ]);
+      expect(
+        parseNetworkUrls([
+          'https://api.example.com/*',
+          'https://cdn.example.com/*,*://ws.example.com/*',
+        ])
+      ).toEqual([
+        'https://api.example.com/*',
+        'https://cdn.example.com/*',
+        '*://ws.example.com/*',
+      ]);
+    });
+
+    it('preserves commas inside URL paths or query strings', () => {
+      expect(
+        parseNetworkUrls('https://api.example.com/v1/items?ids=1,2,3')
+      ).toEqual(['https://api.example.com/v1/items?ids=1,2,3']);
+      expect(
+        parseNetworkUrls(
+          'https://api.example.com/v1/items?ids=1,2,*://cdn.example.com/a,b'
+        )
+      ).toEqual([
+        'https://api.example.com/v1/items?ids=1,2',
+        '*://cdn.example.com/a,b',
+      ]);
+    });
+
+    it('splits malformed schemes and strips delimiter gaps/trailing commas', () => {
+      expect(
+        parseNetworkUrls('https://api.example.com/*,ftp://evil.com/*')
+      ).toEqual(['https://api.example.com/*', 'ftp://evil.com/*']);
+      expect(() =>
+        validateNetworkUrls(
+          parseNetworkUrls('https://api.example.com/*,ftp://evil.com/*')
+        )
+      ).toThrow(/Invalid network URL pattern/);
+
+      expect(
+        parseNetworkUrls('https://api.example.com/*,HTTPS://cdn.example.com/*')
+      ).toEqual(['https://api.example.com/*', 'HTTPS://cdn.example.com/*']);
+      expect(() =>
+        validateNetworkUrls(
+          parseNetworkUrls(
+            'https://api.example.com/*,HTTPS://cdn.example.com/*'
+          )
+        )
+      ).toThrow(/Invalid network URL pattern/);
+
+      expect(parseNetworkUrls('https://api.example.com/*,')).toEqual([
+        'https://api.example.com/*',
+      ]);
+      expect(
+        parseNetworkUrls(
+          'https://api.example.com/*, , https://cdn.example.com/*'
+        )
+      ).toEqual(['https://api.example.com/*', 'https://cdn.example.com/*']);
+      expect(parseNetworkUrls(',,,')).toEqual([]);
+
+      const repeated = `https://a.com/?${',  '.repeat(200)}x`;
+      // Catastrophic backtracking would hang here until the test times out.
+      expect(parseNetworkUrls(repeated)).toEqual([repeated]);
+    });
+
+    it('validates valid network URL patterns', () => {
+      expect(() =>
+        validateNetworkUrls([
+          'https://api.example.com/*',
+          'http://localhost:3000/api/*',
+          '*://cdn.example.com/v1?ids=1,2',
+        ])
+      ).not.toThrow();
+    });
+
+    it('rejects empty or too many network URL patterns', () => {
+      expect(() => validateNetworkUrls([])).toThrow(
+        '--network-urls requires 1 to 10 URL patterns'
+      );
+      const eleven = Array.from(
+        { length: 11 },
+        (_, i) => `https://api.example.com/${i}`
+      );
+      expect(() => validateNetworkUrls(eleven)).toThrow(
+        '--network-urls requires 1 to 10 URL patterns'
+      );
+    });
+
+    it.each([
+      'api.example.com/*',
+      'ftp://example.com/*',
+      'https://',
+      'https://api.example.com/has space',
+      'https://api.example.com/\x00bad',
+      `https://api.example.com/${'a'.repeat(2040)}`,
+    ])('rejects invalid network URL pattern %j', (pattern) => {
+      expect(() => validateNetworkUrls([pattern])).toThrow(
+        /Invalid network URL pattern/
+      );
+    });
+  });
+
+  describe('validateParseRules', () => {
+    it('accepts non-empty plain objects', () => {
+      expect(() =>
+        validateParseRules({ title: 'h1', link: 'a@href' })
+      ).not.toThrow();
+      const nullProto = Object.assign(Object.create(null), { title: 'h1' });
+      expect(() => validateParseRules(nullProto)).not.toThrow();
+    });
+
+    it.each([{}, [], null, undefined, 'h1', 42])(
+      'rejects invalid parse rules %j',
+      (rules) => {
+        expect(() => validateParseRules(rules)).toThrow(
+          '--parse-rules must be a non-empty JSON object'
+        );
+      }
+    );
   });
 });
 

@@ -15,8 +15,8 @@ importers:
         specifier: ^14.0.3
         version: 14.0.3
       firecrawl:
-        specifier: 4.60.1
-        version: 4.60.1
+        specifier: 4.61.0
+        version: 4.61.0
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
@@ -695,8 +695,8 @@ packages:
     resolution: {integrity: sha512-YsGpe3WHLK8ZYi4tWDg2Jy3ebRz2rXowDxnld4bkQB00cc/1Zw9AWnC0i9ztDJitivtQvaI9KaLyKrc+hBW0yg==}
     engines: {node: '>=8'}
 
-  firecrawl@4.60.1:
-    resolution: {integrity: sha512-45g7NAYgKaC1NIBU2Z0cnN1rU6+1nUokNlOM0dxSJKLrdb4atEbJorJS64ecqFo1rbyIFfGWOuI+VkZUMreqEw==}
+  firecrawl@4.61.0:
+    resolution: {integrity: sha512-5MZRq17pN0UvrPHu7bU/XiiAbbAcLmHgmqcX89J0lq0rs0AGXoYkcKi5BayHFa+9aKtyxL/B6abZTzXEaGmV9g==}
     engines: {node: '>=18.0.0'}
 
   follow-redirects@1.16.2:
@@ -1617,7 +1617,7 @@ snapshots:
     dependencies:
       to-regex-range: 5.0.1
 
-  firecrawl@4.60.1:
+  firecrawl@4.61.0:
     dependencies:
       axios: 1.22.0
       zod: 4.6.7
