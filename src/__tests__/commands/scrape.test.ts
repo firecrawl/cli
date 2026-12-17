@@ -805,6 +805,39 @@ describe('executeScrape', () => {
         });
 
         stdoutSpy.mockClear();
+        const network = [
+          {
+            url: 'https://api.example.com/items',
+            status: 200,
+            contentType: 'application/json',
+            body: '{"ok":true}',
+            encoding: 'utf8',
+          },
+        ];
+        mockClient.scrape.mockResolvedValueOnce({
+          markdown: '# Hello',
+          network,
+        });
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['markdown'],
+          networkUrls: ['https://api.example.com/*'],
+        });
+        expect(mockClient.scrape).toHaveBeenLastCalledWith(
+          'https://example.com',
+          expect.objectContaining({
+            formats: [
+              'markdown',
+              { type: 'network', urls: ['https://api.example.com/*'] },
+            ],
+          })
+        );
+        expect(JSON.parse(String(stdoutSpy.mock.calls[0][0]))).toEqual({
+          markdown: '# Hello',
+          network,
+        });
+
+        stdoutSpy.mockClear();
         mockClient.scrape.mockResolvedValueOnce({
           links: ['https://example.com/a'],
           linksWithText: [{ url: 'https://example.com/a', text: 'A' }],

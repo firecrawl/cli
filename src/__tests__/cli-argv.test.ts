@@ -182,6 +182,23 @@ describe('CLI argv parsing', () => {
     expect(result.stderr).toContain('firecrawl developer');
   });
 
+  testWithBuiltCli(
+    'rejects scrape-only network and parse formats in search',
+    () => {
+      for (const format of ['network', 'parse', 'markdown,network']) {
+        const result = spawnSync(
+          process.execPath,
+          [cliPath, 'search', 'tokio', '--scrape', '--scrape-formats', format],
+          { cwd: process.cwd(), encoding: 'utf8' }
+        );
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('not supported by search');
+        expect(result.stderr).toContain('firecrawl scrape');
+      }
+    }
+  );
+
   testWithBuiltCli('lists the research command in root help output', () => {
     const result = spawnSync(process.execPath, [cliPath, '--help'], {
       cwd: process.cwd(),

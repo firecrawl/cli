@@ -103,8 +103,11 @@ import { detectInstallChannel } from './utils/install-channel';
 import { handleUpdateCommand } from './commands/update';
 import { maybeShowSkillUpdateNotice } from './utils/skill-update-notice';
 import packageJson from '../package.json';
-import type { SearchSource, SearchCategory } from './types/search';
-import type { ScrapeFormat } from './types/scrape';
+import type {
+  SearchSource,
+  SearchCategory,
+  SearchScrapeFormat,
+} from './types/search';
 import type { RelatedPapersOptions } from './types/research';
 import type { AgentExchangeOptions, AgentWebhookConfig } from 'firecrawl';
 import { createListCommand, createAlexandriaCommand } from './commands/list';
@@ -1394,11 +1397,21 @@ function createSearchCommand(): Command {
       }
 
       // Parse scrape formats
-      let scrapeFormats: ScrapeFormat[] | undefined;
+      let scrapeFormats: SearchScrapeFormat[] | undefined;
       if (options.scrapeFormats) {
-        scrapeFormats = options.scrapeFormats
+        const requested: string[] = options.scrapeFormats
           .split(',')
-          .map((f: string) => f.trim()) as ScrapeFormat[];
+          .map((f: string) => f.trim());
+        const unsupported = requested.filter(
+          (f) => f === 'network' || f === 'parse'
+        );
+        if (unsupported.length > 0) {
+          console.error(
+            `Error: The ${unsupported.join(', ')} format${unsupported.length > 1 ? 's are' : ' is'} not supported by search. Use \`firecrawl scrape\` with --network-urls or --parse-rules instead.`
+          );
+          process.exit(1);
+        }
+        scrapeFormats = requested as SearchScrapeFormat[];
       }
 
       const searchOptions = {
