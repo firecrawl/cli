@@ -382,23 +382,23 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 
 #### Available Formats
 
-| Format           | Description                                             |
-| ---------------- | ------------------------------------------------------- |
-| `markdown`       | Clean markdown (default)                                |
-| `html`           | Cleaned HTML                                            |
-| `rawHtml`        | Original HTML                                           |
-| `links`          | All links on the page                                   |
-| `images`         | All images on the page                                  |
-| `emails`         | Email addresses extracted from the page                 |
-| `phoneNumbers`   | Phone numbers extracted from the page                   |
-| `screenshot`     | Screenshot as base64                                    |
-| `summary`        | AI-generated summary                                    |
-| `json`           | Structured JSON extraction                              |
-| `changeTracking` | Track changes on the page                               |
-| `attributes`     | Page attributes and metadata                            |
-| `branding`       | Brand identity extraction                               |
-| `network`        | Captured network responses (requires `--network-urls`)  |
-| `parse`          | Deterministic CSS extraction (requires `--parse-rules`) |
+| Format           | Description                                                                     |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `markdown`       | Clean markdown (default)                                                        |
+| `html`           | Cleaned HTML                                                                    |
+| `rawHtml`        | Original HTML                                                                   |
+| `links`          | All links on the page                                                           |
+| `images`         | All images on the page                                                          |
+| `emails`         | Email addresses extracted from the page                                         |
+| `phoneNumbers`   | Phone numbers extracted from the page                                           |
+| `screenshot`     | Screenshot as base64                                                            |
+| `summary`        | AI-generated summary                                                            |
+| `json`           | Structured JSON extraction                                                      |
+| `changeTracking` | Track changes on the page                                                       |
+| `attributes`     | Page attributes and metadata                                                    |
+| `branding`       | Brand identity extraction                                                       |
+| `network`        | Captured network responses (requires `--network-urls`)                          |
+| `parse`          | Deterministic CSS extraction (requires `--parse-rules` or `--parse-rules-file`) |
 
 #### Examples
 

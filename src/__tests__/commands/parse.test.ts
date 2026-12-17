@@ -95,8 +95,12 @@ describe('executeParse', () => {
   });
 
   it('rejects unsupported network and parse formats before reading or uploading', async () => {
+    // A missing file would produce a "File not found" error if the format
+    // check ran after the file existence check.
+    const missingPath = path.join(tmpDir, 'does-not-exist.html');
+
     const networkResult = await executeParse({
-      file: filePath,
+      file: missingPath,
       formats: ['network'],
     });
     expect(networkResult).toEqual({
@@ -105,7 +109,7 @@ describe('executeParse', () => {
     });
 
     const parseResult = await executeParse({
-      file: filePath,
+      file: missingPath,
       formats: ['parse'],
     });
     expect(parseResult).toEqual({

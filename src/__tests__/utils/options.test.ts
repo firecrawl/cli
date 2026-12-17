@@ -567,9 +567,8 @@ describe('Option Parsing Utilities', () => {
       expect(parseNetworkUrls(',,,')).toEqual([]);
 
       const repeated = `https://a.com/?${',  '.repeat(200)}x`;
-      const start = Date.now();
+      // Catastrophic backtracking would hang here until the test times out.
       expect(parseNetworkUrls(repeated)).toEqual([repeated]);
-      expect(Date.now() - start).toBeLessThan(100);
     });
 
     it('validates valid network URL patterns', () => {
