@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import packageJson from '../../../package.json';
 import { handleStatusCommand } from '../../commands/status';
 import { initializeConfig } from '../../utils/config';
+import { loadCredentials } from '../../utils/credentials';
 import { LoginExpiredError } from '../../utils/oauth';
 import { setupTest, teardownTest } from '../utils/mock-client';
 
@@ -59,6 +60,8 @@ describe('handleStatusCommand', () => {
     delete process.env.FIRECRAWL_NO_SEARCH_FEEDBACK;
     stdoutSpy.mockRestore();
     consoleLogSpy.mockRestore();
+    mockFetch.mockReset();
+    vi.mocked(loadCredentials).mockReturnValue(null);
     teardownTest();
     vi.clearAllMocks();
   });
@@ -237,5 +240,92 @@ describe('handleStatusCommand', () => {
     expect(mockFetch.mock.calls[0][0]).toBe(
       'https://custom.firecrawl.dev/v2/team/queue-status'
     );
+  });
+
+  it('reports authSource "stored" when authenticated via stored credentials', async () => {
+    delete process.env.FIRECRAWL_API_KEY;
+    vi.mocked(loadCredentials).mockReturnValue({ apiKey: 'fc-stored-key' });
+    initializeConfig({ apiKey: undefined });
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          activeJobsInQueue: 1,
+          maxConcurrency: 10,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            remainingCredits: 250,
+            planCredits: 1000,
+            billingPeriodStart: null,
+            billingPeriodEnd: null,
+          },
+        }),
+      });
+
+    await handleStatusCommand({ json: true });
+
+    const parsed = JSON.parse(stdoutText);
+    expect(parsed.authenticated).toBe(true);
+    expect(parsed.authSource).toBe('stored');
+    expect(parsed.concurrency).toEqual({ active: 1, max: 10 });
+    expect(parsed.credits).toEqual({ remaining: 250, plan: 1000 });
+  });
+
+  it('queries custom apiUrl without an API key and omits Authorization header', async () => {
+    delete process.env.FIRECRAWL_API_KEY;
+    vi.mocked(loadCredentials).mockReturnValue(null);
+    initializeConfig({ apiKey: undefined });
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          activeJobsInQueue: 2,
+          maxConcurrency: 8,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            remainingCredits: 9999,
+            planCredits: 10000,
+            billingPeriodStart: null,
+            billingPeriodEnd: null,
+          },
+        }),
+      });
+
+    await handleStatusCommand({
+      json: true,
+      apiUrl: 'http://localhost:3002///',
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      'http://localhost:3002/v2/team/queue-status'
+    );
+    expect(mockFetch.mock.calls[1][0]).toBe(
+      'http://localhost:3002/v2/team/credit-usage'
+    );
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty(
+      'Authorization'
+    );
+    expect(mockFetch.mock.calls[1][1].headers).not.toHaveProperty(
+      'Authorization'
+    );
+    expect(JSON.parse(stdoutText)).toMatchObject({
+      authenticated: false,
+      authSource: 'none',
+      concurrency: { active: 2, max: 8 },
+      credits: { remaining: 9999, plan: 10000 },
+    });
   });
 });

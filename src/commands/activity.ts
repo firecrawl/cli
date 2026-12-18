@@ -33,6 +33,7 @@ const DEFAULT_POLL_INTERVAL_SECONDS = 10;
 const MIN_POLL_INTERVAL_SECONDS = 1;
 const MAX_POLL_INTERVAL_SECONDS = 300;
 const MAX_SEEN_IDS = 10_000;
+const MAX_FOLLOW_POLL_PAGES = 50;
 
 export interface ActivityItem {
   id: string;
@@ -552,27 +553,64 @@ async function runFollowLoop(
       await sleepFn(intervalSeconds * 1000, controller.signal);
       if (controller.signal.aborted) break;
 
-      const poll = await executeActivity({
-        endpoint: options.endpoint,
-        limit: 100,
-        apiKey: options.apiKey,
-        apiUrl: options.apiUrl,
-        signal: controller.signal,
-      });
+      const fresh: ActivityItem[] = [];
+      const batchIds = new Set<string>();
+      const usedCursors = new Set<string>();
+      let cursor: string | undefined;
+      let pollFailed = false;
 
-      if (controller.signal.aborted) break;
+      for (let page = 0; page < MAX_FOLLOW_POLL_PAGES; page++) {
+        const poll = await executeActivity({
+          endpoint: options.endpoint,
+          limit: 100,
+          cursor,
+          apiKey: options.apiKey,
+          apiUrl: options.apiUrl,
+          signal: controller.signal,
+        });
 
-      if (!poll.success) {
-        if (poll.isAuthError) {
-          console.error('Error:', poll.error);
-          process.exit(1);
-          return;
+        if (controller.signal.aborted) break;
+
+        if (!poll.success) {
+          if (poll.isAuthError) {
+            console.error('Error:', poll.error);
+            process.exit(1);
+            return;
+          }
+          console.error('Warning:', poll.error);
+          pollFailed = true;
+          break;
         }
-        console.error('Warning:', poll.error);
-        continue;
+
+        const pageItems = poll.data ?? [];
+        let hitSeen = false;
+        for (const item of pageItems) {
+          if (seen.has(item.id)) {
+            hitSeen = true;
+            continue;
+          }
+          if (!batchIds.has(item.id)) {
+            batchIds.add(item.id);
+            fresh.push(item);
+          }
+        }
+
+        if (
+          hitSeen ||
+          !poll.has_more ||
+          !poll.cursor ||
+          usedCursors.has(poll.cursor)
+        ) {
+          break;
+        }
+
+        usedCursors.add(poll.cursor);
+        cursor = poll.cursor;
       }
 
-      const fresh = (poll.data ?? []).filter((item) => !seen.has(item.id));
+      if (controller.signal.aborted) break;
+      if (pollFailed) continue;
+
       if (fresh.length > 0) {
         const ordered = orderChronologically(fresh);
         for (const item of ordered) {

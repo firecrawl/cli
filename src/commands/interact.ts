@@ -309,11 +309,11 @@ export function formatProfileSize(sizeBytes?: number): string {
     return `${sizeBytes} B`;
   }
   const kb = sizeBytes / 1024;
-  if (kb < 1024) {
+  if (Number(kb.toFixed(1)) < 1024) {
     return `${kb.toFixed(1)} KB`;
   }
   const mb = kb / 1024;
-  if (mb < 1024) {
+  if (Number(mb.toFixed(1)) < 1024) {
     return `${mb.toFixed(1)} MB`;
   }
   const gb = mb / 1024;
@@ -396,9 +396,10 @@ export async function handleInteractProfilesList(
       return;
     }
 
-    const profiles: InteractProfile[] = Array.isArray(data.profiles)
-      ? data.profiles
-      : [];
+    if (!Array.isArray(data.profiles)) {
+      throw new Error('Unexpected response: profiles is not an array.');
+    }
+    const profiles: InteractProfile[] = data.profiles;
 
     if (options.json) {
       const payload = { success: true, profiles };

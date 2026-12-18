@@ -8,6 +8,7 @@ import { handleUpdateCommand } from '../../commands/update';
 import * as autoUpdate from '../../utils/auto-update';
 import * as installChannel from '../../utils/install-channel';
 import * as managedPaths from '../../utils/managed-paths';
+import * as managedUpdate from '../../utils/managed-update';
 import * as npmRegistry from '../../utils/npm-registry';
 
 vi.mock('../../utils/auto-update', () => ({
@@ -28,6 +29,10 @@ vi.mock('../../utils/install-channel', () => ({
 
 vi.mock('../../utils/managed-paths', () => ({
   selectedManagedVersion: vi.fn().mockReturnValue(undefined),
+}));
+
+vi.mock('../../utils/managed-update', () => ({
+  managedRegistry: vi.fn().mockReturnValue('https://registry.npmjs.org'),
 }));
 
 vi.mock('../../utils/npm-registry', async () => {
@@ -51,6 +56,17 @@ describe('handleUpdateCommand --check', () => {
     stdoutText = '';
     loggedLines = [];
     errorLines = [];
+    vi.mocked(installChannel.detectInstallChannel).mockReturnValue({
+      kind: 'npm',
+      packageRoot: '/usr/local/lib/node_modules/firecrawl-cli',
+    });
+    vi.mocked(managedPaths.selectedManagedVersion).mockReturnValue(undefined);
+    vi.mocked(managedUpdate.managedRegistry).mockReturnValue(
+      'https://registry.npmjs.org'
+    );
+    vi.mocked(autoUpdate.updateHint).mockReturnValue(
+      'Run firecrawl update to update.'
+    );
     stdoutSpy = vi
       .spyOn(process.stdout, 'write')
       .mockImplementation((chunk: any) => {
@@ -87,7 +103,8 @@ describe('handleUpdateCommand --check', () => {
 
     expect(npmRegistry.getLatestVersion).toHaveBeenCalledWith(
       packageJson.name,
-      10_000
+      10_000,
+      'https://registry.npmjs.org'
     );
     expect(autoUpdate.updateNow).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
@@ -235,6 +252,10 @@ describe('handleUpdateCommand --check', () => {
   });
 
   it('keeps prerelease latest or current versions pinned (updateAvailable: false)', async () => {
+    vi.mocked(installChannel.detectInstallChannel).mockReturnValue({
+      kind: 'npm',
+      packageRoot: '/usr/local/lib/node_modules/firecrawl-cli',
+    });
     vi.mocked(managedPaths.selectedManagedVersion).mockReturnValue(undefined);
     vi.mocked(npmRegistry.getLatestVersion).mockResolvedValue({
       version: '99.0.0-beta.1',
@@ -264,6 +285,54 @@ describe('handleUpdateCommand --check', () => {
       latestVersion: '99.0.0',
       updateAvailable: false,
       installChannel: 'npm',
+    });
+  });
+
+  it('passes managedRegistry() for non-binary installs and omits it for binary installs', async () => {
+    vi.mocked(managedUpdate.managedRegistry).mockReturnValue(
+      'https://npm.internal.example'
+    );
+    vi.mocked(npmRegistry.getLatestVersion).mockResolvedValue({
+      version: packageJson.version,
+      unreachable: false,
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+    expect(npmRegistry.getLatestVersion).toHaveBeenLastCalledWith(
+      packageJson.name,
+      10_000,
+      'https://npm.internal.example'
+    );
+
+    vi.mocked(managedUpdate.managedRegistry).mockClear();
+    vi.mocked(installChannel.detectInstallChannel).mockReturnValue({
+      kind: 'binary',
+      executable: '/usr/local/bin/firecrawl',
+      asset: 'firecrawl-darwin-arm64.tar.gz',
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+    expect(managedUpdate.managedRegistry).not.toHaveBeenCalled();
+    expect(npmRegistry.getLatestVersion).toHaveBeenLastCalledWith(
+      packageJson.name,
+      10_000,
+      undefined
+    );
+  });
+
+  it('reports unreachable when managedRegistry() throws', async () => {
+    vi.mocked(managedUpdate.managedRegistry).mockImplementation(() => {
+      throw new Error('npm not found on PATH');
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(stdoutText)).toEqual({
+      currentVersion: packageJson.version,
+      latestVersion: null,
+      updateAvailable: false,
+      installChannel: 'npm',
+      unreachable: true,
     });
   });
 });

@@ -18,8 +18,19 @@ import {
   type ActivityItem,
 } from '../../commands/activity';
 import { initializeConfig } from '../../utils/config';
+import { loadCredentials } from '../../utils/credentials';
 import { LoginExpiredError } from '../../utils/oauth';
 import { setupTest, teardownTest } from '../utils/mock-client';
+
+vi.mock('../../utils/credentials', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../utils/credentials')
+  >('../../utils/credentials');
+  return {
+    ...actual,
+    loadCredentials: vi.fn(() => null),
+  };
+});
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch as any;
@@ -118,6 +129,9 @@ describe('executeActivity', () => {
 
   afterEach(() => {
     delete process.env.FIRECRAWL_INTEGRATION;
+    vi.unstubAllEnvs();
+    vi.mocked(loadCredentials).mockReturnValue(null);
+    mockFetch.mockReset();
     teardownTest();
     vi.clearAllMocks();
   });
@@ -216,6 +230,20 @@ describe('executeActivity', () => {
       isAuthError: true,
     });
 
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({ error: 'Forbidden' }),
+    });
+
+    const res403 = await executeActivity();
+    expect(res403).toEqual({
+      success: false,
+      error: 'Forbidden',
+      isAuthError: true,
+    });
+
     mockFetch.mockRejectedValueOnce(new LoginExpiredError());
     const resExpired = await executeActivity();
     expect(resExpired.success).toBe(false);
@@ -263,6 +291,9 @@ describe('handleActivityCommand', () => {
     stderrSpy.mockRestore();
     consoleErrorSpy.mockRestore();
     exitSpy.mockRestore();
+    vi.unstubAllEnvs();
+    vi.mocked(loadCredentials).mockReturnValue(null);
+    mockFetch.mockReset();
     teardownTest();
     vi.clearAllMocks();
   });
@@ -561,6 +592,8 @@ describe('handleActivityCommand', () => {
   });
 
   it('omits Authorization header when using custom apiUrl without an API key', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', '');
+    vi.mocked(loadCredentials).mockReturnValue(null);
     initializeConfig({
       apiKey: undefined,
       apiUrl: 'http://localhost:3002///',
@@ -663,5 +696,189 @@ describe('handleActivityCommand', () => {
     expect(mockFetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
     expect(consoleErrorSpy).not.toHaveBeenCalled();
     expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  it('pages through cursor during --follow polls until a seen ID is reached', async () => {
+    const itemA: ActivityItem = {
+      id: 'item-a',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:20:00.000Z',
+      target: 'https://example.com/a',
+    };
+    const itemB: ActivityItem = {
+      id: 'item-b',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:21:00.000Z',
+      target: 'https://example.com/b',
+    };
+    const itemC: ActivityItem = {
+      id: 'item-c',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:22:00.000Z',
+      target: 'https://example.com/c',
+    };
+    const itemD: ActivityItem = {
+      id: 'item-d',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:23:00.000Z',
+      target: 'https://example.com/d',
+    };
+
+    mockFetch
+      // Initial snapshot
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemA],
+          cursor: 'older-cursor',
+          has_more: true,
+        }),
+      })
+      // Poll page 1 (newest unseen items, has_more: true)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemD, itemC],
+          cursor: 'poll-cursor-2',
+          has_more: true,
+        }),
+      })
+      // Poll page 2 (remaining unseen item + seen itemA)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemB, itemA],
+          cursor: 'poll-cursor-3',
+          has_more: true,
+        }),
+      });
+
+    const controller = new AbortController();
+    let sleepCount = 0;
+    const fakeSleep = vi.fn(async () => {
+      sleepCount += 1;
+      if (sleepCount >= 2) controller.abort();
+    });
+
+    await handleActivityCommand({
+      follow: true,
+      jsonl: true,
+      signal: controller.signal,
+      sleep: fakeSleep,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch.mock.calls[1][0]).not.toContain('cursor=');
+    expect(mockFetch.mock.calls[2][0]).toContain('cursor=poll-cursor-2');
+
+    const emittedIds = stdoutText
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).id);
+    expect(emittedIds).toEqual(['item-a', 'item-b', 'item-c', 'item-d']);
+  });
+
+  it('retries incomplete multi-page --follow poll on transient error without dropping items', async () => {
+    const itemA: ActivityItem = {
+      id: 'item-a',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:20:00.000Z',
+      target: 'https://example.com/a',
+    };
+    const itemB: ActivityItem = {
+      id: 'item-b',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:21:00.000Z',
+      target: 'https://example.com/b',
+    };
+    const itemC: ActivityItem = {
+      id: 'item-c',
+      endpoint: 'scrape',
+      api_version: 'v2',
+      created_at: '2026-12-18T14:22:00.000Z',
+      target: 'https://example.com/c',
+    };
+
+    mockFetch
+      // Initial snapshot
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemA],
+          cursor: null,
+          has_more: false,
+        }),
+      })
+      // Poll 1 page 1 succeeds
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemC],
+          cursor: 'c2',
+          has_more: true,
+        }),
+      })
+      // Poll 1 page 2 fails transiently
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        statusText: 'Service Unavailable',
+        json: async () => null,
+      })
+      // Poll 2 page 1 retries cleanly
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemC],
+          cursor: 'c2',
+          has_more: true,
+        }),
+      })
+      // Poll 2 page 2 succeeds and reaches itemA
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [itemB, itemA],
+          cursor: null,
+          has_more: false,
+        }),
+      });
+
+    const controller = new AbortController();
+    let sleepCount = 0;
+    const fakeSleep = vi.fn(async () => {
+      sleepCount += 1;
+      if (sleepCount >= 3) controller.abort();
+    });
+
+    await handleActivityCommand({
+      follow: true,
+      jsonl: true,
+      signal: controller.signal,
+      sleep: fakeSleep,
+    });
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      'Warning:',
+      'HTTP 503: Service Unavailable'
+    );
+    const emittedIds = stdoutText
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).id);
+    expect(emittedIds).toEqual(['item-a', 'item-b', 'item-c']);
   });
 });

@@ -162,8 +162,10 @@ firecrawl credit-usage --json --pretty -o .firecrawl/credits.json
 firecrawl credit-usage history
 firecrawl credit-usage history --bin day --by-endpoint --json
 firecrawl activity --endpoint scrape --limit 20
-firecrawl logs --follow --jsonl
+# --follow polls indefinitely; always bound it or stop it explicitly:
+timeout 30 firecrawl logs --follow --jsonl
 firecrawl interact profiles
+# Only when the user explicitly asks to delete this profile (irreversible, no confirmation prompt):
 firecrawl interact profiles delete my-profile
 firecrawl update --check --json
 ```

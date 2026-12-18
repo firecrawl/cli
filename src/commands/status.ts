@@ -7,7 +7,12 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import packageJson from '../../package.json';
 import { isAuthenticated } from '../utils/auth';
-import { getConfig, updateConfig, validateConfig } from '../utils/config';
+import {
+  getConfig,
+  isCustomApiUrl,
+  updateConfig,
+  validateConfig,
+} from '../utils/config';
 import { loadCredentials } from '../utils/credentials';
 import { isSearchFeedbackDisabledLocally } from './search-feedback';
 import { integrationHeaders } from '../utils/integration';
@@ -125,14 +130,14 @@ export function getAuthSource(providedApiKey?: string): AuthSource {
  * Fetch queue status from API
  */
 async function fetchQueueStatus(
-  apiKey: string,
+  apiKey: string | undefined,
   apiUrl: string
 ): Promise<QueueStatusResponse> {
   const url = `${apiUrl.replace(/\/+$/, '')}/v2/team/queue-status`;
   const response = await apiFetch(url, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       'Content-Type': 'application/json',
       ...integrationHeaders(),
     },
@@ -155,14 +160,14 @@ async function fetchQueueStatus(
  * Fetch credit usage from API
  */
 async function fetchCreditUsage(
-  apiKey: string,
+  apiKey: string | undefined,
   apiUrl: string
 ): Promise<CreditUsageResponse> {
   const url = `${apiUrl.replace(/\/+$/, '')}/v2/team/credit-usage`;
   const response = await apiFetch(url, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       'Content-Type': 'application/json',
       ...integrationHeaders(),
     },
@@ -194,6 +199,9 @@ export async function getStatus(
     });
   }
 
+  const config = getConfig();
+  const apiUrl = options.apiUrl || config.apiUrl || 'https://api.firecrawl.dev';
+  const customApiUrl = isCustomApiUrl(apiUrl);
   const authSource = getAuthSource(options.apiKey);
   const result: StatusResult = {
     version: packageJson.version,
@@ -201,22 +209,18 @@ export async function getStatus(
     authSource,
   };
 
-  if (!result.authenticated) {
+  if (!result.authenticated && !customApiUrl) {
     return result;
   }
 
   try {
-    const config = getConfig();
     const apiKey = options.apiKey || config.apiKey;
     validateConfig(apiKey);
 
-    const apiUrl =
-      options.apiUrl || config.apiUrl || 'https://api.firecrawl.dev';
-
     // Fetch both endpoints in parallel
     const [queueStatus, creditUsage] = await Promise.all([
-      fetchQueueStatus(apiKey!, apiUrl),
-      fetchCreditUsage(apiKey!, apiUrl),
+      fetchQueueStatus(apiKey, apiUrl),
+      fetchCreditUsage(apiKey, apiUrl),
     ]);
 
     if (queueStatus.success && queueStatus.maxConcurrency !== undefined) {
@@ -360,6 +364,9 @@ export async function handleStatusCommand(
   console.log('');
 
   // Auth status with source
+  const effectiveApiUrl = options.apiUrl || getConfig().apiUrl;
+  const usingCustomApiUrl = isCustomApiUrl(effectiveApiUrl);
+
   if (status.authenticated) {
     const sourceLabel =
       status.authSource === 'flag'
@@ -369,6 +376,10 @@ export async function handleStatusCommand(
           : 'via stored credentials';
     console.log(
       `  ${green}●${reset} Authenticated ${dim}${sourceLabel}${reset}`
+    );
+  } else if (usingCustomApiUrl) {
+    console.log(
+      `  ${green}●${reset} Custom API URL ${dim}(${effectiveApiUrl}, no API key)${reset}`
     );
   } else {
     console.log(`  ${red}●${reset} Not authenticated`);

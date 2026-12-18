@@ -9,6 +9,7 @@ import {
 } from '../utils/auto-update';
 import { detectInstallChannel } from '../utils/install-channel';
 import { selectedManagedVersion } from '../utils/managed-paths';
+import { managedRegistry } from '../utils/managed-update';
 import {
   compareVersions,
   getLatestVersion,
@@ -63,7 +64,19 @@ export async function handleUpdateCommand(
         channel.kind !== 'binary' &&
         selectedManagedVersion(packageJson.version)) ||
       packageJson.version;
-    const latest = await getLatestVersion(packageJson.name, 10_000);
+    let latest: Awaited<ReturnType<typeof getLatestVersion>>;
+    try {
+      latest = await getLatestVersion(
+        packageJson.name,
+        10_000,
+        channel.kind === 'binary' ? undefined : managedRegistry()
+      );
+    } catch (error) {
+      latest = {
+        unreachable: true,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
 
     if (latest.unreachable || !latest.version) {
       if (options.json) {

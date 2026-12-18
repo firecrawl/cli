@@ -1123,7 +1123,7 @@ firecrawl interact "Fill in email and click login"
 firecrawl scrape "https://app.example.com/dashboard" --profile my-app
 firecrawl interact "Extract the dashboard data"
 
-# List or delete saved browser profiles (also available via `firecrawl browser profiles`)
+# List or delete saved browser profiles
 firecrawl interact profiles
 firecrawl interact profiles list --json --pretty
 firecrawl interact profiles delete my-app

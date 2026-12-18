@@ -9,9 +9,20 @@ import {
   type InteractProfile,
 } from '../../commands/interact';
 import { initializeConfig } from '../../utils/config';
+import { loadCredentials } from '../../utils/credentials';
 import { LoginExpiredError } from '../../utils/oauth';
 import { writeOutput } from '../../utils/output';
 import { setupTest, teardownTest } from '../utils/mock-client';
+
+vi.mock('../../utils/credentials', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../utils/credentials')
+  >('../../utils/credentials');
+  return {
+    ...actual,
+    loadCredentials: vi.fn(() => null),
+  };
+});
 
 vi.mock('../../utils/agent-origin', () => ({
   getCliOrigin: () => 'cli.test@1.0.0',
@@ -82,7 +93,9 @@ describe('profile helpers', () => {
     expect(formatProfileSize(0)).toBe('0 B');
     expect(formatProfileSize(512)).toBe('512 B');
     expect(formatProfileSize(148173)).toBe('144.7 KB');
+    expect(formatProfileSize(1024 * 1024 - 1)).toBe('1.0 MB');
     expect(formatProfileSize(1258291)).toBe('1.2 MB');
+    expect(formatProfileSize(1024 * 1024 * 1024 - 1)).toBe('1.0 GB');
     expect(formatProfileSize(2147483648)).toBe('2.0 GB');
   });
 
@@ -231,6 +244,23 @@ describe('handleInteractProfilesList', () => {
       expect.stringContaining('firecrawl login')
     );
   });
+
+  it('errors on malformed success response with missing profiles array', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    });
+
+    await handleInteractProfilesList();
+
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Error:',
+      'Unexpected response: profiles is not an array.'
+    );
+    expect(writeOutput).not.toHaveBeenCalled();
+  });
 });
 
 describe('handleInteractProfilesDelete', () => {
@@ -253,8 +283,10 @@ describe('handleInteractProfilesDelete', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.mocked(loadCredentials).mockReturnValue(null);
     vi.mocked(writeOutput).mockReset();
     teardownTest();
   });
@@ -334,6 +366,8 @@ describe('handleInteractProfilesDelete', () => {
   });
 
   it('omits Authorization header when using a custom apiUrl without an API key', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', '');
+    vi.mocked(loadCredentials).mockReturnValue(null);
     initializeConfig({
       apiKey: undefined,
       apiUrl: 'http://localhost:3002///',

@@ -333,9 +333,12 @@ describe('Browser Commands', () => {
 
 describe('Browser Profiles Subcommand', { timeout: 30000 }, () => {
   const cliPath = resolve(process.cwd(), 'dist/index.js');
-  const testWithBuiltCli = existsSync(cliPath) ? it : it.skip;
 
   function runCli(args: string[]) {
+    expect(
+      existsSync(cliPath),
+      'dist/index.js is missing; run pnpm run build before running tests'
+    ).toBe(true);
     const script = `
       const auth = require('./dist/utils/auth');
       auth.isAuthenticated = () => false;
@@ -360,53 +363,47 @@ describe('Browser Profiles Subcommand', { timeout: 30000 }, () => {
     });
   }
 
-  testWithBuiltCli(
-    'routes browser profiles and browser profiles list with auth check',
-    () => {
-      const bare = runCli(['browser', 'profiles', '--json', '--pretty']);
-      expect(bare.status, bare.stderr).toBe(0);
-      expect(bare.stdout).toContain('AUTH_CHECK');
-      expect(bare.stdout).toContain('"op":"list"');
-      expect(bare.stdout).toContain('"json":true');
-      expect(bare.stdout).toContain('"pretty":true');
+  it('routes browser profiles and browser profiles list with auth check', () => {
+    const bare = runCli(['browser', 'profiles', '--json', '--pretty']);
+    expect(bare.status, bare.stderr).toBe(0);
+    expect(bare.stdout).toContain('AUTH_CHECK');
+    expect(bare.stdout).toContain('"op":"list"');
+    expect(bare.stdout).toContain('"json":true');
+    expect(bare.stdout).toContain('"pretty":true');
 
-      const explicit = runCli([
-        'browser',
-        '-k',
-        'fc-parent-key',
-        'profiles',
-        'list',
-        '--jsonl',
-        '-o',
-        'profiles.jsonl',
-      ]);
-      expect(explicit.status, explicit.stderr).toBe(0);
-      expect(explicit.stdout).toContain('AUTH_CHECK');
-      expect(explicit.stdout).toContain('"op":"list"');
-      expect(explicit.stdout).toContain('"apiKey":"fc-parent-key"');
-      expect(explicit.stdout).toContain('"jsonl":true');
-      expect(explicit.stdout).toContain('"output":"profiles.jsonl"');
-    }
-  );
+    const explicit = runCli([
+      'browser',
+      '-k',
+      'fc-parent-key',
+      'profiles',
+      'list',
+      '--jsonl',
+      '-o',
+      'profiles.jsonl',
+    ]);
+    expect(explicit.status, explicit.stderr).toBe(0);
+    expect(explicit.stdout).toContain('AUTH_CHECK');
+    expect(explicit.stdout).toContain('"op":"list"');
+    expect(explicit.stdout).toContain('"apiKey":"fc-parent-key"');
+    expect(explicit.stdout).toContain('"jsonl":true');
+    expect(explicit.stdout).toContain('"output":"profiles.jsonl"');
+  });
 
-  testWithBuiltCli(
-    'routes browser profiles delete and bypasses auth for custom apiUrl',
-    () => {
-      const result = runCli([
-        'browser',
-        'profiles',
-        'delete',
-        'my-profile',
-        '--api-url',
-        'http://localhost:3002',
-        '--json',
-      ]);
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).not.toContain('AUTH_CHECK');
-      expect(result.stdout).toContain('"op":"delete"');
-      expect(result.stdout).toContain('"name":"my-profile"');
-      expect(result.stdout).toContain('"apiUrl":"http://localhost:3002"');
-      expect(result.stdout).toContain('"json":true');
-    }
-  );
+  it('routes browser profiles delete and bypasses auth for custom apiUrl', () => {
+    const result = runCli([
+      'browser',
+      'profiles',
+      'delete',
+      'my-profile',
+      '--api-url',
+      'http://localhost:3002',
+      '--json',
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain('AUTH_CHECK');
+    expect(result.stdout).toContain('"op":"delete"');
+    expect(result.stdout).toContain('"name":"my-profile"');
+    expect(result.stdout).toContain('"apiUrl":"http://localhost:3002"');
+    expect(result.stdout).toContain('"json":true');
+  });
 });
