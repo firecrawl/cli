@@ -78,6 +78,8 @@ export interface AgentOptions {
   pretty?: boolean;
   /** Force JSON output */
   json?: boolean;
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
 }
 
 export interface AgentResult {

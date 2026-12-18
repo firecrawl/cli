@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   buildCreateBody,
+  createMonitorCommand,
   hasCreateFlagPayload,
   hasUpdateFlagPayload,
 } from '../../commands/monitor';
@@ -118,6 +122,101 @@ describe('monitor command helpers', () => {
 
     it('still allows implicit stdin for update when no update flags are present', () => {
       expect(hasUpdateFlagPayload({})).toBe(false);
+    });
+  });
+
+  describe('dry-run preview', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('previews create, update, delete, and run without making network requests', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const runMonitor = async (args: string[]) => {
+        const chunks: string[] = [];
+        const stdoutSpy = vi
+          .spyOn(process.stdout, 'write')
+          .mockImplementation(((chunk: any) => {
+            chunks.push(String(chunk));
+            return true;
+          }) as any);
+        try {
+          const cmd = createMonitorCommand();
+          await cmd.parseAsync(args, { from: 'user' });
+        } finally {
+          stdoutSpy.mockRestore();
+        }
+        return JSON.parse(chunks.join('').trim());
+      };
+
+      const created = await runMonitor([
+        'create',
+        '--name',
+        'Blog Watch',
+        '--schedule',
+        'every 1 hour',
+        '--page',
+        'https://example.com/blog',
+        '--dry-run',
+      ]);
+      expect(created).toMatchObject({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/monitor',
+        body: {
+          name: 'Blog Watch',
+          schedule: { text: 'every 1 hour', timezone: 'UTC' },
+          targets: [{ type: 'scrape', urls: ['https://example.com/blog'] }],
+        },
+      });
+
+      const updated = await runMonitor([
+        'update',
+        'mon_123',
+        '--state',
+        'paused',
+        '--dry-run',
+      ]);
+      expect(updated).toMatchObject({
+        dryRun: true,
+        method: 'PATCH',
+        url: 'https://api.firecrawl.dev/v2/monitor/mon_123',
+        body: { status: 'paused' },
+      });
+
+      const deleted = await runMonitor(['delete', 'mon_123', '--dry-run']);
+      expect(deleted).toMatchObject({
+        dryRun: true,
+        method: 'DELETE',
+        url: 'https://api.firecrawl.dev/v2/monitor/mon_123',
+      });
+
+      const triggered = await runMonitor(['run', 'mon_123', '--dry-run']);
+      expect(triggered).toMatchObject({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/monitor/mon_123/run',
+      });
+
+      const dir = mkdtempSync(join(tmpdir(), 'monitor-dry-run-'));
+      try {
+        const arrayFile = join(dir, 'array.json');
+        writeFileSync(arrayFile, JSON.stringify(['not-a-plain-object']));
+        const arrayUpdate = await runMonitor([
+          'update',
+          'mon_123',
+          arrayFile,
+          '--dry-run',
+        ]);
+        expect(arrayUpdate.body).toEqual(['not-a-plain-object']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

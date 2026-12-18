@@ -144,4 +144,21 @@ describe('scrape target routing', () => {
       resolveScrapeTarget(['example.com'], { options: ['{}'] })
     ).toThrow('require a provider/capability');
   });
+
+  it('allows empty positional URLs when --stdin is enabled and rejects Alexandria with --stdin or --keyless', () => {
+    expect(resolveScrapeTarget([], { stdin: true })).toEqual({
+      kind: 'url',
+      urls: [],
+      positionalFormats: [],
+    });
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { stdin: true })
+    ).toThrow('--stdin cannot be combined with Alexandria');
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { keyless: true })
+    ).toThrow('--keyless cannot be combined with Alexandria');
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { anonymous: true })
+    ).toThrow('--keyless cannot be combined with Alexandria');
+  });
 });

@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { handleInteractExecute } from '../../commands/interact';
+import {
+  handleInteractExecute,
+  handleInteractStop,
+} from '../../commands/interact';
 import { initializeConfig } from '../../utils/config';
 import { setupTest, teardownTest } from '../utils/mock-client';
 
@@ -48,5 +51,77 @@ describe('handleInteractExecute', () => {
       code: 'console.log(1)',
       language: 'node',
     });
+  });
+
+  it('omits Authorization and sends X-Origin: cli when keyless is forced even with stored API key', async () => {
+    await handleInteractExecute({
+      scrapeId: 'scrape-1',
+      prompt: 'Click the button',
+      keyless: true,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [
+      string,
+      { headers: Record<string, string> },
+    ];
+    expect(url).toBe('https://api.firecrawl.dev/v2/scrape/scrape-1/interact');
+    expect(init.headers['X-Origin']).toBe('cli');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('omits Authorization on interact stop when keyless is forced', async () => {
+    await handleInteractStop({
+      scrapeId: 'scrape-1',
+      keyless: true,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [
+      string,
+      { method: string; headers: Record<string, string> },
+    ];
+    expect(url).toBe('https://api.firecrawl.dev/v2/scrape/scrape-1/interact');
+    expect(init.method).toBe('DELETE');
+    expect(init.headers['X-Origin']).toBe('cli');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('rejects keyless combined with --api-key or custom --api-url', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit');
+    }) as any);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      await expect(
+        handleInteractExecute({
+          scrapeId: 'scrape-1',
+          prompt: 'Hi',
+          keyless: true,
+          apiKey: 'fc-123',
+        })
+      ).rejects.toThrow('process.exit');
+      expect(errSpy).toHaveBeenCalledWith(
+        'Error:',
+        expect.stringContaining('--keyless cannot be combined with --api-key')
+      );
+
+      await expect(
+        handleInteractStop({
+          scrapeId: 'scrape-1',
+          keyless: true,
+          apiUrl: 'http://localhost:3002',
+        })
+      ).rejects.toThrow('process.exit');
+      expect(errSpy).toHaveBeenCalledWith(
+        'Error:',
+        expect.stringContaining('custom --api-url')
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      errSpy.mockRestore();
+    }
   });
 });
