@@ -35,7 +35,7 @@ interface CreditUsageResponse {
   };
 }
 
-interface StatusResult {
+export interface StatusResult {
   version: string;
   authenticated: boolean;
   authSource: AuthSource;
@@ -50,11 +50,40 @@ interface StatusResult {
   error?: string;
 }
 
-interface LocalStatus {
+export interface LocalStatus {
   gitignoreExists: boolean;
   gitignoreHasFirecrawl: boolean;
   firecrawlDirExists: boolean;
   firecrawlFileCount: number;
+}
+
+export interface StatusCommandOptions {
+  /** Output status as JSON */
+  json?: boolean;
+  /** Pretty print JSON output (only applies with --json) */
+  pretty?: boolean;
+}
+
+export interface StatusJsonOutput {
+  version: string;
+  authenticated: boolean;
+  authSource: AuthSource;
+  concurrency?: {
+    active: number;
+    max: number;
+  };
+  credits?: {
+    remaining: number;
+    plan: number;
+  };
+  local: {
+    firecrawlDirExists: boolean;
+    firecrawlFileCount: number;
+    gitignoreExists: boolean;
+    gitignoreHasFirecrawl: boolean;
+  };
+  searchFeedbackDisabled?: boolean;
+  error?: string;
 }
 
 /**
@@ -89,9 +118,12 @@ async function fetchQueueStatus(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = (await response.json().catch(() => null)) as Record<
+      string,
+      any
+    > | null;
     throw new Error(
-      errorData.error || `HTTP ${response.status}: ${response.statusText}`
+      errorData?.error || `HTTP ${response.status}: ${response.statusText}`
     );
   }
 
@@ -116,9 +148,12 @@ async function fetchCreditUsage(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = (await response.json().catch(() => null)) as Record<
+      string,
+      any
+    > | null;
     throw new Error(
-      errorData.error || `HTTP ${response.status}: ${response.statusText}`
+      errorData?.error || `HTTP ${response.status}: ${response.statusText}`
     );
   }
 
@@ -251,9 +286,37 @@ async function getLocalStatus(cwd: string): Promise<LocalStatus> {
 /**
  * Handle status command output
  */
-export async function handleStatusCommand(): Promise<void> {
+export async function handleStatusCommand(
+  options: StatusCommandOptions = {}
+): Promise<void> {
   const status = await getStatus();
   const localStatus = await getLocalStatus(process.cwd());
+
+  if (options.json) {
+    const payload: StatusJsonOutput = {
+      version: status.version,
+      authenticated: status.authenticated,
+      authSource: status.authSource,
+      ...(status.concurrency ? { concurrency: status.concurrency } : {}),
+      ...(status.credits ? { credits: status.credits } : {}),
+      local: {
+        firecrawlDirExists: localStatus.firecrawlDirExists,
+        firecrawlFileCount: localStatus.firecrawlFileCount,
+        gitignoreExists: localStatus.gitignoreExists,
+        gitignoreHasFirecrawl: localStatus.gitignoreHasFirecrawl,
+      },
+      ...(isSearchFeedbackDisabledLocally()
+        ? { searchFeedbackDisabled: true }
+        : {}),
+      ...(status.error ? { error: status.error } : {}),
+    };
+
+    const output = options.pretty
+      ? JSON.stringify(payload, null, 2)
+      : JSON.stringify(payload);
+    process.stdout.write(output + '\n');
+    return;
+  }
 
   // Header
   console.log('');

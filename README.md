@@ -137,6 +137,13 @@ changed candidate starts a new waiting period. Version checks normally refresh
 about once a day. Automatic updates never cross a major version or install a
 prerelease. Prerelease installations remain pinned.
 
+To check whether a newer release is available without modifying the installation:
+
+```bash
+firecrawl update --check
+firecrawl update --check --json
+```
+
 To update immediately, bypassing the waiting period, including to a new major
 version:
 
@@ -886,6 +893,19 @@ firecrawl batch-scrape --urls-file urls.txt --webhook https://example.com/hooks/
 
 ---
 
+### `status` - Check CLI and account status
+
+```bash
+# Show version, auth source, concurrency, credits, and local cache state
+firecrawl status
+
+# Machine-readable JSON output (also works with --status)
+firecrawl status --json
+firecrawl status --json --pretty
+```
+
+---
+
 ### `credit-usage` - Check your credits
 
 ```bash
@@ -895,6 +915,45 @@ firecrawl credit-usage
 # Output as JSON
 firecrawl credit-usage --json --pretty
 ```
+
+---
+
+### `activity` (alias: `logs`) - View recent team API activity
+
+List team API requests from the last 24 hours, filter by endpoint, paginate with cursors, or stream new events continuously.
+
+```bash
+# Recent activity table (UTC timestamps)
+firecrawl activity
+
+# Filter by endpoint and limit results
+firecrawl logs --endpoint scrape --limit 20
+
+# Paginate with a cursor
+firecrawl activity --cursor <cursor>
+
+# Stream new activity continuously
+firecrawl activity --follow --interval 5
+firecrawl activity --follow --jsonl
+
+# Output raw API JSON or JSONL
+firecrawl activity --json --pretty
+firecrawl activity --jsonl
+```
+
+#### Activity Options
+
+| Option                  | Description                                                                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--endpoint <endpoint>` | Filter by endpoint (`scrape`, `crawl`, `batch_scrape`, `search`, `map`, `agent`, `browser`, `interact`, `alexandria`, `extract`, `llmstxt`, `deep_research`) |
+| `--limit <number>`      | Maximum items to return (1-100, default: 50)                                                                                                                 |
+| `--cursor <cursor>`     | Pagination cursor from a previous response                                                                                                                   |
+| `--follow`              | Poll continuously for newly arrived items                                                                                                                    |
+| `--interval <seconds>`  | Poll interval in seconds for `--follow` (1-300, default: 10)                                                                                                 |
+| `--json`                | Output API response as JSON                                                                                                                                  |
+| `--jsonl`               | Output one compact JSON object per activity item per line                                                                                                    |
+| `--pretty`              | Pretty print JSON output (with `--json`)                                                                                                                     |
+| `-o, --output <path>`   | Save output to file                                                                                                                                          |
 
 ---
 
@@ -1042,6 +1101,11 @@ firecrawl interact "Fill in email and click login"
 # Come back authenticated later
 firecrawl scrape "https://app.example.com/dashboard" --profile my-app
 firecrawl interact "Extract the dashboard data"
+
+# List or delete saved browser profiles
+firecrawl interact profiles
+firecrawl interact profiles list --json --pretty
+firecrawl interact profiles delete my-app
 ```
 
 ---

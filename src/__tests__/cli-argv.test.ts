@@ -548,4 +548,129 @@ describe('CLI argv parsing', () => {
       }
     }
   );
+
+  testWithBuiltCli(
+    'parses activity / logs flags and rejects invalid endpoint, limit, and interval',
+    () => {
+      const help = spawnSync(
+        process.execPath,
+        [cliPath, 'activity', '--help'],
+        {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        }
+      );
+      expect(help.status).toBe(0);
+      expect(help.stdout).toContain('Usage: firecrawl activity|logs');
+      expect(help.stdout).toContain('--endpoint');
+      expect(help.stdout).toContain('--follow');
+      expect(help.stdout).toContain('--interval');
+      expect(help.stdout).toContain('--jsonl');
+
+      for (const [args, expectedError] of [
+        [['activity', '--endpoint', 'nope'], 'Invalid endpoint'],
+        [['activity', '--limit', '0'], 'must be an integer between 1 and 100'],
+        [
+          ['activity', '--limit', '101'],
+          'must be an integer between 1 and 100',
+        ],
+        [
+          ['logs', '--interval', '0'],
+          'must be an integer between 1 and 300 seconds',
+        ],
+        [
+          ['logs', '--interval', '301'],
+          'must be an integer between 1 and 300 seconds',
+        ],
+      ] as const) {
+        const result = spawnSync(process.execPath, [cliPath, ...args], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(expectedError);
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'routes interact profiles subcommands with option inheritance and auth gating',
+    () => {
+      const runProfiles = (args: string[]) => {
+        const script = `
+          const auth = require('./dist/utils/auth');
+          auth.isAuthenticated = () => false;
+          auth.ensureAuthenticated = async () => console.log('AUTH_CHECK');
+          require('./dist/utils/credentials').loadCredentials = () => null;
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          const interact = require('./dist/commands/interact');
+          interact.handleInteractProfilesList = async (opts) => console.log(JSON.stringify({ op: 'list', opts }));
+          interact.handleInteractProfilesDelete = async (name, opts) => console.log(JSON.stringify({ op: 'delete', name, opts }));
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        return spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            FIRECRAWL_API_KEY: '',
+            FIRECRAWL_NO_UPDATE_CHECK: '1',
+          },
+        });
+      };
+
+      const defaultList = runProfiles(['interact', 'profiles', '--json']);
+      expect(defaultList.status, defaultList.stderr).toBe(0);
+      expect(defaultList.stdout).toContain('AUTH_CHECK');
+      expect(defaultList.stdout).toContain('"op":"list"');
+      expect(defaultList.stdout).toContain('"json":true');
+
+      const inherited = runProfiles([
+        '-k',
+        'fc-global',
+        'interact',
+        'profiles',
+        'list',
+        '--pretty',
+        '--json',
+      ]);
+      expect(inherited.status, inherited.stderr).toBe(0);
+      expect(inherited.stdout).toContain('"apiKey":"fc-global"');
+      expect(inherited.stdout).toContain('"pretty":true');
+
+      const delCustom = runProfiles([
+        'interact',
+        'profiles',
+        'delete',
+        'my-app',
+        '--api-url',
+        'http://localhost:3002',
+        '--json',
+      ]);
+      expect(delCustom.status, delCustom.stderr).toBe(0);
+      expect(delCustom.stdout).not.toContain('AUTH_CHECK');
+      expect(delCustom.stdout).toContain('"op":"delete"');
+      expect(delCustom.stdout).toContain('"name":"my-app"');
+    }
+  );
+
+  testWithBuiltCli('parses update --check --json flags', () => {
+    const script = `
+      require('./dist/commands/update').handleUpdateCommand = async (opts) => console.log(JSON.stringify(opts));
+      process.argv = [process.execPath, ${JSON.stringify(cliPath)}, 'update', '--check', '--json'];
+      require(${JSON.stringify(cliPath)});
+    `;
+    const result = spawnSync(process.execPath, ['-e', script], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env: { ...process.env, FIRECRAWL_NO_UPDATE_CHECK: '1' },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      check: true,
+      json: true,
+    });
+  });
 });
