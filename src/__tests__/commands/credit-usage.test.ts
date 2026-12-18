@@ -702,7 +702,7 @@ describe('executeCreditUsageHistorical', () => {
       );
     });
 
-    it('fails when a period is missing numeric creditsUsed and totalCredits', async () => {
+    it('fails when a period is missing numeric creditsUsed', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
         json: async () => ({
@@ -773,27 +773,6 @@ describe('executeCreditUsageHistorical', () => {
 
       expect(result.success).toBe(true);
       expect(result.data?.notice).toBe('Custom server notice.');
-    });
-
-    it('falls back to totalCredits when creditsUsed is absent', async () => {
-      mockFetch.mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          success: true,
-          periods: [
-            {
-              startDate: '2025-01-01T00:00:00Z',
-              endDate: '2025-01-31T23:59:59Z',
-              totalCredits: 750,
-            },
-          ],
-        }),
-      });
-
-      const result = await executeCreditUsageHistorical({ historical: true });
-
-      expect(result.success).toBe(true);
-      expect(result.data?.periods[0].creditsUsed).toBe(750);
     });
 
     it('handles HTTP errors and success:false responses', async () => {

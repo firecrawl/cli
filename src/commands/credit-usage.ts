@@ -235,10 +235,7 @@ export async function executeCreditUsageHistorical(
         typeof entry?.creditsUsed === 'number' &&
         Number.isFinite(entry.creditsUsed)
           ? entry.creditsUsed
-          : typeof entry?.totalCredits === 'number' &&
-              Number.isFinite(entry.totalCredits)
-            ? entry.totalCredits
-            : null;
+          : null;
       if (creditsUsed === null) {
         throw new Error(
           'Unexpected historical credit usage response: period is missing numeric creditsUsed.'
