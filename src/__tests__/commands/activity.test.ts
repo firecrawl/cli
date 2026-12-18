@@ -362,22 +362,25 @@ describe('handleActivityCommand', () => {
     expect(JSON.parse(stdoutText).data).toHaveLength(2);
   });
 
-  it('outputs one compact JSON line per item with --jsonl', async () => {
+  it('outputs one compact JSON line per item with --jsonl and stderr pagination hint when has_more', async () => {
     mockFetch.mockResolvedValue({
       ok: true,
       json: async () => ({
         success: true,
         data: SAMPLE_ITEMS,
-        cursor: null,
-        has_more: false,
+        cursor: 'next_jsonl_cur',
+        has_more: true,
       }),
     });
 
-    await handleActivityCommand({ jsonl: true });
+    await handleActivityCommand({ jsonl: true, endpoint: 'scrape', limit: 2 });
     const lines = stdoutText.trim().split('\n');
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[0])).toEqual(SAMPLE_ITEMS[0]);
     expect(JSON.parse(lines[1])).toEqual(SAMPLE_ITEMS[1]);
+    expect(stderrText).toContain(
+      'More results available. Next page: firecrawl activity --endpoint scrape --limit 2 --jsonl --cursor next_jsonl_cur'
+    );
   });
 
   it('writes output to file with -o/--output', async () => {

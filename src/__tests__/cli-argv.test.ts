@@ -764,14 +764,16 @@ describe('CLI argv parsing', { timeout: 30000 }, () => {
           process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
           require(${JSON.stringify(cliPath)});
         `;
+        const cleanEnv: NodeJS.ProcessEnv = {
+          ...process.env,
+          FIRECRAWL_NO_UPDATE_CHECK: '1',
+        };
+        delete cleanEnv.FIRECRAWL_API_KEY;
+        delete cleanEnv.FIRECRAWL_API_URL;
         return spawnSync(process.execPath, ['-e', script], {
           cwd: process.cwd(),
           encoding: 'utf8',
-          env: {
-            ...process.env,
-            FIRECRAWL_API_KEY: '',
-            FIRECRAWL_NO_UPDATE_CHECK: '1',
-          },
+          env: cleanEnv,
         });
       };
 

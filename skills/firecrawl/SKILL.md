@@ -15,7 +15,7 @@ Run `firecrawl --help` or `firecrawl <command> --help` for full option details. 
 
 ## Prerequisites
 
-Check with `firecrawl --status` (or `firecrawl status --json` for machine-readable output showing auth state, concurrency limit, remaining credits, and local cache status). For install, authentication (including the keyless free tier), and setup verification, see [rules/install.md](rules/install.md). For output handling guidelines, see [rules/security.md](rules/security.md).
+Check with `firecrawl --status` (or `firecrawl status --json` for machine-readable output showing auth state and local cache status, plus concurrency limit and remaining credits when authenticated). For install, authentication (including the keyless free tier), and setup verification, see [rules/install.md](rules/install.md). For output handling guidelines, see [rules/security.md](rules/security.md).
 
 ## Workflow
 

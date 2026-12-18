@@ -465,11 +465,10 @@ export async function handleActivityCommand(
   if (options.jsonl) {
     const content = items.map((item) => JSON.stringify(item)).join('\n');
     writeOutput(content, options.output, false);
-    return;
+  } else {
+    const table = formatActivityTable(items);
+    writeOutput(table, options.output, false);
   }
-
-  const table = formatActivityTable(items);
-  writeOutput(table, options.output, false);
 
   if (result.has_more && result.cursor) {
     const hintParts = ['firecrawl activity'];
@@ -478,6 +477,9 @@ export async function handleActivityCommand(
     }
     if (options.limit !== undefined) {
       hintParts.push(`--limit ${options.limit}`);
+    }
+    if (options.jsonl) {
+      hintParts.push('--jsonl');
     }
     hintParts.push(`--cursor ${result.cursor}`);
     process.stderr.write(
