@@ -3110,10 +3110,25 @@ program
     await handleStatusCommand();
   });
 
-program
+const creditUsageCmd = program
   .command('credit-usage')
   .alias('credits')
-  .description('Get team credit usage information')
+  .description('Get current or historical team credit usage')
+  .option('--historical', 'Show historical credit usage over the last 90 days')
+  .addOption(
+    new Option(
+      '--bin <period>',
+      'Period length for historical usage: month (default) or day (implies --historical)'
+    ).choices(['month', 'day'])
+  )
+  .option(
+    '--by-endpoint',
+    'Break historical usage down by endpoint (implies --historical)'
+  )
+  .option(
+    '--by-api-key',
+    'Break historical usage down by API key (implies --historical)'
+  )
   .option(
     '-k, --api-key <key>',
     'Firecrawl API key (overrides global --api-key)'
@@ -3126,8 +3141,72 @@ program
     'Pretty print JSON output (only applies with --json)',
     false
   )
+  .addHelpText(
+    'after',
+    `
+Examples:
+  $ firecrawl credit-usage
+  $ firecrawl credit-usage history
+  $ firecrawl credit-usage history --bin day
+  $ firecrawl credit-usage history --by-endpoint
+  $ firecrawl credit-usage history --by-api-key --json --pretty
+  $ firecrawl credit-usage --historical --bin day --by-endpoint
+`
+  )
   .action(async (options) => {
     await handleCreditUsageCommand(options);
+  });
+
+creditUsageCmd
+  .command('history')
+  .description('Show historical credit usage over the last 90 days')
+  .addOption(
+    new Option(
+      '--bin <period>',
+      'Period length: month (default) or day'
+    ).choices(['month', 'day'])
+  )
+  .option('--by-endpoint', 'Break historical usage down by endpoint')
+  .option('--by-api-key', 'Break historical usage down by API key')
+  .option(
+    '-k, --api-key <key>',
+    'Firecrawl API key (overrides global --api-key)'
+  )
+  .option('--api-url <url>', 'API URL (overrides global --api-url)')
+  .option('-o, --output <path>', 'Output file path (default: stdout)')
+  .option('--json', 'Output as JSON format')
+  .option('--pretty', 'Pretty print JSON output (only applies with --json)')
+  .action(async (_opts, command: Command) => {
+    const parentOpts = creditUsageCmd.opts();
+    const globalOpts = program.opts();
+    const subOpts = command.opts();
+    const apiKey = subOpts.apiKey ?? parentOpts.apiKey ?? globalOpts.apiKey;
+    const apiUrl = subOpts.apiUrl ?? parentOpts.apiUrl ?? globalOpts.apiUrl;
+
+    if (apiKey) {
+      updateConfig({ apiKey });
+    }
+    if (apiUrl) {
+      updateConfig({ apiUrl });
+    }
+
+    // Subcommands are not matched by AUTH_REQUIRED_COMMANDS in root preAction.
+    const { isCustomApiUrl } = await import('./utils/config');
+    if (!isCustomApiUrl(apiUrl)) {
+      await ensureAuthenticated();
+    }
+
+    await handleCreditUsageCommand({
+      historical: true,
+      bin: subOpts.bin ?? parentOpts.bin,
+      byEndpoint: Boolean(subOpts.byEndpoint || parentOpts.byEndpoint),
+      byApiKey: Boolean(subOpts.byApiKey || parentOpts.byApiKey),
+      apiKey,
+      apiUrl,
+      output: subOpts.output ?? parentOpts.output,
+      json: Boolean(subOpts.json || parentOpts.json),
+      pretty: Boolean(subOpts.pretty || parentOpts.pretty),
+    });
   });
 
 program
