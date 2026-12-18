@@ -14,7 +14,7 @@ import type {
 } from '../types/search';
 import type { SearchSource } from '../types/search';
 import { getClient, isKeylessMode, keylessRequest } from '../utils/client';
-import { getApiKey } from '../utils/config';
+import { getApiKey, isCustomApiUrl } from '../utils/config';
 import { writeOutput } from '../utils/output';
 import { withoutToolPrice } from '../utils/alexandria-prices';
 import { apiFailure, requireAlexandriaKey } from './alexandria';
@@ -36,27 +36,35 @@ export async function executeSearch(
   try {
     if (options.domainTools || options.sources?.includes('alexandria'))
       requireAlexandriaKey(options.apiKey);
+    const customApiUrl = isCustomApiUrl(options.apiUrl);
     // Build search options for the SDK
     const searchParams: Record<string, any> = {
       limit: options.limit ?? DEFAULT_SEARCH_LIMIT,
       integration: 'cli',
     };
-    searchParams.toolDetail = options.toolDetail ?? 'compact';
+    // Core self-hosted search does not accept cloud discovery fields.
+    if (!customApiUrl || options.toolDetail !== undefined) {
+      searchParams.toolDetail = options.toolDetail ?? 'compact';
+    }
 
-    // Authenticated searches always include Alexandria, keeping the requested sources.
+    // Cloud searches with an API key include Alexandria by default.
     const requestedSources: SearchSource[] = options.sources?.length
       ? [...new Set(options.sources)]
       : ['web'];
     const addsAlexandria =
-      !!getApiKey(options.apiKey) && !requestedSources.includes('alexandria');
+      !customApiUrl &&
+      !!getApiKey(options.apiKey) &&
+      !requestedSources.includes('alexandria');
     const sources: SearchSource[] = addsAlexandria
       ? [...requestedSources, 'alexandria']
       : requestedSources;
     searchParams.sources = sources.map((source) => ({ type: source }));
-    searchParams.domainTools =
-      options.domainTools ??
-      (sources.includes('alexandria') &&
-        sources.some((source) => source !== 'alexandria'));
+    if (!customApiUrl || options.domainTools !== undefined) {
+      searchParams.domainTools =
+        options.domainTools ??
+        (sources.includes('alexandria') &&
+          sources.some((source) => source !== 'alexandria'));
+    }
 
     if (options.highlights !== undefined) {
       searchParams.highlights = options.highlights;

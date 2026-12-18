@@ -240,6 +240,23 @@ describe('Config Fallback Priority', () => {
       expect(isCustomApiUrl()).toBe(false);
     });
 
+    it.each([
+      'https://api.firecrawl.dev/',
+      'https://API.FIRECRAWL.DEV',
+      'https://api.firecrawl.dev:443',
+    ])('recognizes equivalent cloud URL %s', (apiUrl) => {
+      expect(isCustomApiUrl(apiUrl)).toBe(false);
+    });
+
+    it.each([
+      'http://localhost:3002',
+      'https://api.firecrawl.dev/proxy',
+      'https://api.firecrawl.dev/?endpoint=custom',
+      'invalid-url',
+    ])('keeps a non-cloud URL custom: %s', (apiUrl) => {
+      expect(isCustomApiUrl(apiUrl)).toBe(true);
+    });
+
     it('should return true for custom API URLs', () => {
       initializeConfig({ apiUrl: 'http://localhost:3002' });
       expect(isCustomApiUrl()).toBe(true);
