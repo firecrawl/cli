@@ -835,12 +835,55 @@ describe('CLI argv parsing', () => {
               'search',
               'overlap',
               '--include-domains',
-              'www.example.com',
+              'Example.COM',
               '--exclude-domains',
               'example.com',
               '--dry-run',
             ],
             'cannot overlap',
+          ],
+          [
+            [
+              'search',
+              'bad-domain',
+              '--include-domains',
+              'https://docs.firecrawl.dev/guides',
+              '--dry-run',
+            ],
+            'invalid domain',
+          ],
+          [
+            [
+              'search',
+              'lane-conflict',
+              '--lane',
+              'instant',
+              '--enrichment',
+              '--dry-run',
+            ],
+            '--lane instant cannot be combined with --enrichment',
+          ],
+          [
+            [
+              'interact',
+              '--api-key',
+              'fc-parent',
+              'stop',
+              'scrape-123',
+              '--keyless',
+            ],
+            '--keyless cannot be combined with --api-key',
+          ],
+          [
+            [
+              'interact',
+              '--api-url',
+              'http://localhost:3002',
+              'stop',
+              'scrape-123',
+              '--keyless',
+            ],
+            'custom --api-url',
           ],
           [
             ['search', 'bad date', '--from', '2026-02-30', '--dry-run'],
@@ -903,6 +946,46 @@ describe('CLI argv parsing', () => {
         expect(searchHelp.stdout).toContain('--lane');
         expect(searchHelp.stdout).toContain('--keyless');
         expect(searchHelp.stdout).toContain('--dry-run');
+
+        // Single positional URL with --jsonl uses the same multi-scrape JSONL record route
+        const singleJsonlScript = `
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          require('./dist/commands/scrape').handleMultiScrapeCommand = async (urls, opts) => {
+            console.log(JSON.stringify({ route: 'multi', urls, jsonl: opts.jsonl }));
+          };
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, 'scrape', 'https://example.com', '--jsonl'];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const singleJsonl = spawnSync(
+          process.execPath,
+          ['-e', singleJsonlScript],
+          { cwd: process.cwd(), encoding: 'utf8', env: envWithKey }
+        );
+        expect(singleJsonl.status, singleJsonl.stderr).toBe(0);
+        expect(JSON.parse(singleJsonl.stdout.trim())).toEqual({
+          route: 'multi',
+          urls: ['https://example.com'],
+          jsonl: true,
+        });
+
+        // Alexandria dry-run puts requestId in headers (x-request-id), never in body
+        const alexDryRun = spawnSync(
+          process.execPath,
+          [
+            cliPath,
+            'scrape',
+            'benzinga/news/search',
+            '--request-id',
+            'req-123',
+            '--dry-run',
+          ],
+          { cwd: process.cwd(), encoding: 'utf8', env: envWithKey }
+        );
+        expect(alexDryRun.status, alexDryRun.stderr).toBe(0);
+        const alexPreview = JSON.parse(alexDryRun.stdout.trim());
+        expect(alexPreview.headers).toEqual({ 'x-request-id': 'req-123' });
+        expect(alexPreview.body).not.toHaveProperty('requestId');
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

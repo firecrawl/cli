@@ -20,7 +20,13 @@ export interface DryRunPreview {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   url: string;
   auth: DryRunAuthMode;
+  headers?: Record<string, string>;
   body?: unknown;
+}
+
+export interface DryRunBatchPreview {
+  dryRun: true;
+  requests: Array<Omit<DryRunPreview, 'dryRun'>>;
 }
 
 export interface DryRunContext {
@@ -68,7 +74,8 @@ export function buildDryRunPreview(
   method: DryRunPreview['method'],
   path: string,
   ctx: DryRunContext,
-  body?: unknown
+  body?: unknown,
+  headers?: Record<string, string>
 ): DryRunPreview {
   const baseUrl = resolveDryRunBaseUrl(ctx);
   const preview: DryRunPreview = {
@@ -77,6 +84,9 @@ export function buildDryRunPreview(
     url: `${baseUrl}${path}`,
     auth: resolveDryRunAuth(ctx),
   };
+  if (headers && Object.keys(headers).length > 0) {
+    preview.headers = headers;
+  }
   if (body !== undefined) {
     preview.body = body;
   }
@@ -87,7 +97,7 @@ export function buildDryRunPreview(
  * Emit a dry-run preview as JSON (respecting --pretty and -o/--output).
  */
 export function emitDryRunPreview(
-  preview: DryRunPreview,
+  preview: DryRunPreview | DryRunBatchPreview,
   options: { pretty?: boolean; output?: string }
 ): void {
   const content = options.pretty

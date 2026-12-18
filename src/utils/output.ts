@@ -37,6 +37,17 @@ const RAW_TEXT_FORMATS: ScrapeFormat[] = [
 ];
 
 /**
+ * Document text formats whose raw single-format output can safely be truncated
+ * by --max-chars without slicing through URLs, emails, or phone numbers.
+ */
+const TRUNCATABLE_RAW_TEXT_FORMATS: ScrapeFormat[] = [
+  'html',
+  'rawHtml',
+  'markdown',
+  'summary',
+];
+
+/**
  * Format screenshot output nicely
  */
 function formatScreenshotOutput(data: any): string {
@@ -292,27 +303,25 @@ export function handleScrapeOutput(
   if (isSingleFormat && isRawTextFormat && singleFormat) {
     const content = extractContent(result.data, singleFormat);
     if (content !== null) {
-      const finalContent =
-        shape?.maxChars !== undefined
-          ? (truncateChars(content, shape.maxChars).value as string)
-          : content;
+      const canTruncateRaw =
+        shape?.maxChars !== undefined &&
+        TRUNCATABLE_RAW_TEXT_FORMATS.includes(singleFormat);
+      const finalContent = canTruncateRaw
+        ? (truncateChars(content, shape!.maxChars!).value as string)
+        : content;
       writeOutput(finalContent, outputPath, !!outputPath);
       return;
     }
   }
 
-  // Single screenshot format: output nicely formatted
+  // Single screenshot format: output nicely formatted (never slice screenshot URL)
   if (
     isSingleFormat &&
     singleFormat === 'screenshot' &&
     result.data.screenshot
   ) {
     const content = formatScreenshotOutput(result.data);
-    const finalContent =
-      shape?.maxChars !== undefined
-        ? (truncateChars(content, shape.maxChars).value as string)
-        : content;
-    writeOutput(finalContent, outputPath, !!outputPath);
+    writeOutput(content, outputPath, !!outputPath);
     return;
   }
 

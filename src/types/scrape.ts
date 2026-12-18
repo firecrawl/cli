@@ -67,6 +67,8 @@ export interface ScrapeOptions {
   keyless?: boolean;
   /** Preview the API request locally without sending it */
   dryRun?: boolean;
+  /** Internal: skip writing the shared interact session file during multi-URL runs */
+  skipInteractSession?: boolean;
   /** Show request timing and other useful information */
   timing?: boolean;
   /** Maximum age of cached content in milliseconds (API-level caching) */

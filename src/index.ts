@@ -18,6 +18,7 @@ import {
 } from './commands/alexandria';
 import { readFileSync } from 'fs';
 import {
+  buildScrapeParams,
   handleScrapeCommand,
   handleMultiScrapeCommand,
   handleAllScrapeCommand,
@@ -383,6 +384,10 @@ program
     const commandOptions = actionCommand.opts();
     const commandName = actionCommand.name();
     const parentCommandName = actionCommand.parent?.name();
+    const parentOpts =
+      commandName === 'stop' && parentCommandName === 'interact'
+        ? actionCommand.parent?.opts()
+        : undefined;
     const isKeylessApiCommand =
       commandName === 'scrape' ||
       commandName === 'search' ||
@@ -395,18 +400,18 @@ program
       Boolean(
         commandOptions.keyless ||
         commandOptions.anonymous ||
-        (commandName === 'stop' &&
-          parentCommandName === 'interact' &&
-          (actionCommand.parent?.opts().keyless ||
-            actionCommand.parent?.opts().anonymous))
+        parentOpts?.keyless ||
+        parentOpts?.anonymous
       );
 
     if (forceKeyless) {
       try {
         validateKeylessOverride({
           keyless: true,
-          apiKey: commandOptions.apiKey || globalOptions.apiKey,
-          apiUrl: commandOptions.apiUrl || globalOptions.apiUrl,
+          apiKey:
+            commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey,
+          apiUrl:
+            commandOptions.apiUrl || parentOpts?.apiUrl || globalOptions.apiUrl,
         });
       } catch (error) {
         console.error(
@@ -416,11 +421,14 @@ program
         process.exit(1);
       }
     } else {
-      if (commandOptions.apiKey || globalOptions.apiKey) {
-        updateConfig({ apiKey: commandOptions.apiKey || globalOptions.apiKey });
+      const effectiveApiKey =
+        commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey;
+      const effectiveApiUrl = parentOpts?.apiUrl || globalOptions.apiUrl;
+      if (effectiveApiKey) {
+        updateConfig({ apiKey: effectiveApiKey });
       }
-      if (globalOptions.apiUrl) {
-        updateConfig({ apiUrl: globalOptions.apiUrl });
+      if (effectiveApiUrl) {
+        updateConfig({ apiUrl: effectiveApiUrl });
       }
     }
 
@@ -600,10 +608,10 @@ function createScrapeCommand(): Command {
               keyless,
               keylessCapable: false,
             },
-            {
-              alexandria: target.calls,
-              ...(options.requestId ? { requestId: options.requestId } : {}),
-            }
+            { alexandria: target.calls },
+            options.requestId
+              ? { 'x-request-id': options.requestId }
+              : undefined
           );
           emitDryRunPreview(preview, options);
           return;
@@ -613,15 +621,6 @@ function createScrapeCommand(): Command {
       }
       const { positionalFormats } = target;
       let urls = target.urls;
-
-      if (options.stdin) {
-        const stdinUrls = await readUrlsFromStream();
-        urls = mergeAndNormalizeUrls([urls, stdinUrls]);
-        if (urls.length === 0) {
-          console.error('Error: No URLs provided on stdin.');
-          process.exit(1);
-        }
-      }
 
       let schema: Record<string, unknown> | undefined;
       let actions: Record<string, unknown>[] | undefined;
@@ -657,26 +656,25 @@ function createScrapeCommand(): Command {
           networkUrls = parseNetworkUrls(options.networkUrls);
           validateNetworkUrls(networkUrls);
         }
+        if (options.schemaFile) {
+          schema = parseJsonObject(
+            undefined,
+            options.schemaFile,
+            '--schema-file'
+          );
+        }
+        if (options.actionsFile) {
+          actions = parseJsonArray(
+            undefined,
+            options.actionsFile,
+            '--actions-file'
+          );
+        }
       } catch (error) {
         if (error instanceof Error) {
           console.error('Error:', error.message);
           process.exit(1);
         }
-      }
-
-      if (options.schemaFile) {
-        schema = parseJsonObject(
-          undefined,
-          options.schemaFile,
-          '--schema-file'
-        );
-      }
-      if (options.actionsFile) {
-        actions = parseJsonArray(
-          undefined,
-          options.actionsFile,
-          '--actions-file'
-        );
       }
 
       // Determine format
@@ -697,15 +695,15 @@ function createScrapeCommand(): Command {
         format = 'markdown';
       }
 
-      const scrapeOptions = parseScrapeOptions({
-        ...options,
-        url: urls[0],
-        format,
-        networkUrls,
-        parseRules,
-      });
-      const scrapeOptionsWithExtensions = {
-        ...scrapeOptions,
+      // Validate scrape options before reading stdin so invalid flags fail fast
+      const baseScrapeOptions = {
+        ...parseScrapeOptions({
+          ...options,
+          url: urls[0] ?? 'https://example.com',
+          format,
+          networkUrls,
+          parseRules,
+        }),
         schema,
         actions,
         proxy: options.proxy,
@@ -716,8 +714,31 @@ function createScrapeCommand(): Command {
         keyless,
         dryRun: options.dryRun,
       };
+      try {
+        buildScrapeParams(baseScrapeOptions);
+      } catch (error) {
+        console.error(
+          'Error:',
+          error instanceof Error ? error.message : 'Unknown error occurred'
+        );
+        process.exit(1);
+      }
 
-      if (urls.length === 1 && !(options.stdin && options.jsonl)) {
+      if (options.stdin) {
+        const stdinUrls = await readUrlsFromStream();
+        urls = mergeAndNormalizeUrls([urls, stdinUrls]);
+        if (urls.length === 0) {
+          console.error('Error: No URLs provided on stdin.');
+          process.exit(1);
+        }
+      }
+
+      const scrapeOptionsWithExtensions = {
+        ...baseScrapeOptions,
+        url: urls[0],
+      };
+
+      if (urls.length === 1 && !options.jsonl) {
         await handleScrapeCommand(scrapeOptionsWithExtensions);
       } else {
         await handleMultiScrapeCommand(urls, scrapeOptionsWithExtensions);
@@ -3105,8 +3126,8 @@ Examples:
       const parentOpts = command.parent?.opts() ?? {};
       await handleInteractStop({
         scrapeId,
-        apiKey: options.apiKey,
-        apiUrl: options.apiUrl,
+        apiKey: options.apiKey ?? parentOpts.apiKey,
+        apiUrl: options.apiUrl ?? parentOpts.apiUrl,
         keyless: Boolean(
           options.keyless ||
           options.anonymous ||

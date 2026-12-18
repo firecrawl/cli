@@ -482,7 +482,7 @@ firecrawl search "AI data tools" --pretty
 firecrawl search "transformer architecture" --include-domains arxiv.org,nature.com --from 2026-01-01 --to 2026-06-30 --lane ultra --sources web,papers
 
 # Pipe search URLs straight into scrape or batch-scrape
-firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --select url,metadata.title,markdown --max-chars 500
+firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --select metadata.title,markdown --max-chars 500
 ```
 
 #### Search Options

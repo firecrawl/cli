@@ -316,7 +316,7 @@ export async function executeScrape(
     outputTiming(options, requestStartTime, requestEndTime);
 
     const scrapeId = result?.metadata?.scrapeId;
-    if (scrapeId) {
+    if (scrapeId && !options.skipInteractSession) {
       process.stderr.write(`Scrape ID: ${scrapeId}\n`);
       try {
         saveInteractSession({
@@ -450,8 +450,27 @@ function urlToFilename(url: string): string {
   }
 }
 
+const MULTI_SCRAPE_CONCURRENCY = 5;
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      await worker(items[current]);
+    }
+  });
+  await Promise.all(runners);
+}
+
 /**
- * Handle scrape for multiple URLs (or stdin JSONL streaming).
+ * Handle scrape for multiple URLs (or JSONL streaming).
  * With --jsonl, emits one compact JSON record per URL to stdout (or -o file).
  * Otherwise, each result is saved as a separate file in .firecrawl/.
  */
@@ -490,12 +509,24 @@ export async function handleMultiScrapeCommand(
       writeOutput(lines.join('\n'), options.output, !!options.output);
       return;
     }
-    const body =
-      urls.length === 1
-        ? { url: urls[0], ...scrapeParams }
-        : urls.map((url) => ({ url, ...scrapeParams }));
-    const preview = buildDryRunPreview('POST', '/v2/scrape', ctx, body);
-    emitDryRunPreview(preview, options);
+    if (urls.length === 1) {
+      const preview = buildDryRunPreview('POST', '/v2/scrape', ctx, {
+        url: urls[0],
+        ...scrapeParams,
+      });
+      emitDryRunPreview(preview, options);
+      return;
+    }
+    const requests = urls.map((url) => {
+      const { dryRun: _dryRun, ...req } = buildDryRunPreview(
+        'POST',
+        '/v2/scrape',
+        ctx,
+        { url, ...scrapeParams }
+      );
+      return req;
+    });
+    emitDryRunPreview({ dryRun: true, requests }, options);
     return;
   }
 
@@ -507,8 +538,12 @@ export async function handleMultiScrapeCommand(
 
     process.stderr.write(`Scraping ${total} URL${total === 1 ? '' : 's'}...\n`);
 
-    const promises = urls.map(async (url) => {
-      const scrapeOptions: ScrapeOptions = { ...options, url };
+    await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
+      const scrapeOptions: ScrapeOptions = {
+        ...options,
+        url,
+        skipInteractSession: total > 1,
+      };
       const result = await executeScrape(scrapeOptions);
       const currentCount = ++completedCount;
 
@@ -551,13 +586,13 @@ export async function handleMultiScrapeCommand(
       }
     });
 
-    await Promise.all(promises);
-
     if (options.output) {
       writeOutput(jsonlLines.join('\n'), options.output, true);
     }
 
-    clearInteractSession();
+    if (total > 1) {
+      clearInteractSession();
+    }
     process.stderr.write(
       `\nCompleted: ${completedCount - errorCount}/${total} succeeded`
     );
@@ -586,8 +621,12 @@ export async function handleMultiScrapeCommand(
 
   process.stderr.write(`Scraping ${total} URLs...\n`);
 
-  const promises = urls.map(async (url) => {
-    const scrapeOptions: ScrapeOptions = { ...options, url };
+  await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
+    const scrapeOptions: ScrapeOptions = {
+      ...options,
+      url,
+      skipInteractSession: total > 1,
+    };
     const result = await executeScrape(scrapeOptions);
 
     const currentCount = ++completedCount;
@@ -618,8 +657,6 @@ export async function handleMultiScrapeCommand(
 
     process.stderr.write(`[${currentCount}/${total}] Saved: ${filepath}\n`);
   });
-
-  await Promise.all(promises);
 
   clearInteractSession();
   process.stderr.write(

@@ -1053,18 +1053,21 @@ describe('executeSearch', () => {
     const writtenOutput = () =>
       vi.mocked(writeOutput).mock.calls.at(-1)?.[0] as string;
 
-    it('forwards includeDomains, excludeDomains, date range, lane, and papers source', async () => {
+    it('forwards normalized includeDomains, excludeDomains, date range, lane, and papers source', async () => {
       mockHttpPost.mockResolvedValue(
         mockSearchResponse({
           web: [{ url: 'https://docs.example.com/a', title: 'Doc A' }],
           papers: [
             {
-              url: 'https://arxiv.org/abs/1706.03762',
-              title: 'Attention Is All You Need',
+              paperId: 'arxiv:1706.03762',
               primaryId: 'arxiv:1706.03762',
+              ids: { arxiv: ['1706.03762'] },
+              title: 'Attention Is All You Need',
               authors: ['Vaswani et al.'],
-              publishedAt: '2017-06-12',
+              createdDate: '2017-06-12',
+              updateDate: '2023-08-02',
               abstract: 'Transformer architecture abstract.',
+              score: 0.98,
             },
           ],
         })
@@ -1072,8 +1075,8 @@ describe('executeSearch', () => {
 
       const res = await executeSearch({
         query: 'transformers',
-        includeDomains: ['docs.example.com', 'arxiv.org'],
-        excludeDomains: ['spam.example.com'],
+        includeDomains: ['Docs.Example.com', 'arxiv.org'],
+        excludeDomains: ['www.docs.example.com', 'SPAM.example.com'],
         from: '2026-01-01',
         to: '2026-06-30',
         lane: 'ultra',
@@ -1087,7 +1090,7 @@ describe('executeSearch', () => {
         expect.objectContaining({
           query: 'transformers',
           includeDomains: ['docs.example.com', 'arxiv.org'],
-          excludeDomains: ['spam.example.com'],
+          excludeDomains: ['www.docs.example.com', 'spam.example.com'],
           date: { from: '2026-01-01', to: '2026-06-30' },
           lane: 'ultra',
           sources: [
@@ -1099,24 +1102,45 @@ describe('executeSearch', () => {
       );
     });
 
-    it('rejects overlapping includeDomains and excludeDomains (case-insensitive, stripping www.)', async () => {
-      const res = await executeSearch({
+    it('validates domain hostnames and rejects exact case-insensitive overlap without rejecting subdomain exclusions', async () => {
+      const overlap = await executeSearch({
         query: 'overlap test',
-        includeDomains: ['WWW.Example.com'],
+        includeDomains: ['Example.COM'],
         excludeDomains: ['example.com'],
       });
-      expect(res.success).toBe(false);
-      expect(res.error).toContain('cannot overlap');
+      expect(overlap.success).toBe(false);
+      expect(overlap.error).toContain('cannot overlap');
+
+      for (const bad of [
+        'https://docs.firecrawl.dev/guides',
+        'localhost',
+        'example.com.',
+      ]) {
+        const invalid = await executeSearch({
+          query: 'invalid domain',
+          includeDomains: [bad],
+        });
+        expect(invalid.success).toBe(false);
+        expect(invalid.error).toContain('invalid domain');
+      }
+
       expect(mockHttpPost).not.toHaveBeenCalled();
     });
 
-    it('rejects invalid calendar dates, inverted ranges, and --from/--to combined with --tbs', async () => {
+    it('rejects invalid calendar dates, pre-1000 years, inverted ranges, and --from/--to combined with --tbs', async () => {
       const badCalendar = await executeSearch({
         query: 'dates',
         from: '2026-02-30',
       });
       expect(badCalendar.success).toBe(false);
       expect(badCalendar.error).toContain('not a valid calendar date');
+
+      const oldYear = await executeSearch({
+        query: 'dates',
+        from: '0999-12-31',
+      });
+      expect(oldYear.success).toBe(false);
+      expect(oldYear.error).toContain('not a valid calendar date');
 
       const inverted = await executeSearch({
         query: 'dates',
@@ -1136,17 +1160,43 @@ describe('executeSearch', () => {
       expect(mockHttpPost).not.toHaveBeenCalled();
     });
 
-    it('formats paper results nicely in readable output', async () => {
+    it('rejects contradicting --lane and --enrichment/--no-enrichment combinations', async () => {
+      const instantWithEnrichment = await executeSearch({
+        query: 'lane conflict',
+        lane: 'instant',
+        enrichment: true,
+      });
+      expect(instantWithEnrichment.success).toBe(false);
+      expect(instantWithEnrichment.error).toContain(
+        '--lane instant cannot be combined with --enrichment'
+      );
+
+      const ultraNoEnrichment = await executeSearch({
+        query: 'lane conflict',
+        lane: 'ultra',
+        enrichment: false,
+      });
+      expect(ultraNoEnrichment.success).toBe(false);
+      expect(ultraNoEnrichment.error).toContain(
+        '--lane ultra cannot be combined with --no-enrichment'
+      );
+      expect(mockHttpPost).not.toHaveBeenCalled();
+    });
+
+    it('formats backend paper results nicely in readable output', async () => {
       mockHttpPost.mockResolvedValue(
         mockSearchResponse({
           papers: [
             {
-              url: 'https://arxiv.org/abs/1706.03762',
-              title: 'Attention Is All You Need',
+              paperId: 'arxiv:1706.03762',
               primaryId: 'arxiv:1706.03762',
+              ids: { arxiv: ['1706.03762'] },
+              title: 'Attention Is All You Need',
               authors: ['Ashish Vaswani', 'Noam Shazeer'],
-              publishedAt: '2017-06-12',
+              createdDate: '2017-06-12',
+              updateDate: '2023-08-02',
               abstract: 'The dominant sequence transduction models...',
+              score: 0.99,
             },
           ],
         })
@@ -1157,10 +1207,10 @@ describe('executeSearch', () => {
       const out = writtenOutput();
       expect(out).toContain('=== Paper Results ===');
       expect(out).toContain('Attention Is All You Need');
-      expect(out).toContain('URL: https://arxiv.org/abs/1706.03762');
       expect(out).toContain('ID: arxiv:1706.03762');
       expect(out).toContain('Authors: Ashish Vaswani, Noam Shazeer');
       expect(out).toContain('Date: 2017-06-12');
+      expect(out).toContain('The dominant sequence transduction models...');
     });
 
     it('outputs deduplicated URLs across web, news, images, and papers with --urls', async () => {
@@ -1403,6 +1453,59 @@ describe('executeSearch', () => {
       } finally {
         exitSpy.mockRestore();
         errSpy.mockRestore();
+      }
+    });
+
+    it('emits valid JSON via writeOutput on empty results when --json, --pretty, or --select is set', async () => {
+      mockHttpPost.mockResolvedValue(mockSearchResponse({ papers: [] }));
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        for (const opts of [
+          { query: 'empty', sources: ['papers'] as const, json: true },
+          { query: 'empty', sources: ['papers'] as const, pretty: true },
+          {
+            query: 'empty',
+            sources: ['papers'] as const,
+            select: ['title'],
+          },
+        ]) {
+          await handleSearchCommand({ ...opts, sources: [...opts.sources] });
+          expect(JSON.parse(writtenOutput())).toEqual({
+            success: true,
+            data: { papers: [] },
+          });
+        }
+        expect(logSpy).not.toHaveBeenCalledWith('No results found.');
+      } finally {
+        logSpy.mockRestore();
+      }
+    });
+
+    it('reports auth "none" for unauthenticated Alexandria dry-run previews', async () => {
+      initializeConfig({
+        apiKey: undefined,
+        apiUrl: 'https://api.firecrawl.dev',
+      });
+      const prevEnv = process.env.FIRECRAWL_API_KEY;
+      delete process.env.FIRECRAWL_API_KEY;
+      try {
+        await handleSearchCommand({
+          query: 'alexandria dry run',
+          sources: ['alexandria'],
+          dryRun: true,
+        });
+        expect(JSON.parse(writtenOutput()).auth).toBe('none');
+
+        await handleSearchCommand({
+          query: 'domain tools dry run',
+          domainTools: true,
+          dryRun: true,
+        });
+        expect(JSON.parse(writtenOutput()).auth).toBe('none');
+      } finally {
+        if (prevEnv !== undefined) {
+          process.env.FIRECRAWL_API_KEY = prevEnv;
+        }
       }
     });
   });

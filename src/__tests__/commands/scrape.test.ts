@@ -1191,5 +1191,107 @@ describe('executeScrape', () => {
         },
       });
     });
+
+    it('emits per-URL request previews for multi-URL dry-run instead of an invalid array body', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleMultiScrapeCommand(
+          ['https://a.example.com', 'https://b.example.com'],
+          {
+            url: 'https://a.example.com',
+            formats: ['markdown'],
+            dryRun: true,
+          }
+        );
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+      expect(JSON.parse(chunks.join(''))).toEqual({
+        dryRun: true,
+        requests: [
+          {
+            method: 'POST',
+            url: 'https://api.firecrawl.dev/v2/scrape',
+            auth: 'api-key',
+            body: {
+              url: 'https://a.example.com',
+              formats: ['markdown'],
+              integration: 'cli',
+            },
+          },
+          {
+            method: 'POST',
+            url: 'https://api.firecrawl.dev/v2/scrape',
+            auth: 'api-key',
+            body: {
+              url: 'https://b.example.com',
+              formats: ['markdown'],
+              integration: 'cli',
+            },
+          },
+        ],
+      });
+    });
+
+    it('does not slice URLs, emails, or screenshot URLs when --max-chars is set on raw single-format output', async () => {
+      mockClient.scrape
+        .mockResolvedValueOnce({
+          links: ['https://example.com/very/long/path/that/must/stay/intact'],
+        })
+        .mockResolvedValueOnce({
+          emails: ['engineering-team@example.com'],
+        })
+        .mockResolvedValueOnce({
+          screenshot: 'https://storage.example.com/screenshots/abc123.png',
+        });
+
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['links'],
+          maxChars: 10,
+        });
+        expect(chunks.join('').trim()).toBe(
+          'https://example.com/very/long/path/that/must/stay/intact'
+        );
+
+        chunks.length = 0;
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['emails'],
+          maxChars: 10,
+        });
+        expect(chunks.join('').trim()).toBe('engineering-team@example.com');
+
+        chunks.length = 0;
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['screenshot'],
+          maxChars: 10,
+        });
+        expect(chunks.join('')).toContain(
+          'Screenshot: https://storage.example.com/screenshots/abc123.png'
+        );
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    });
   });
 });

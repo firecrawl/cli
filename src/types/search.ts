@@ -128,12 +128,17 @@ export interface NewsSearchResult {
 }
 
 export interface PaperSearchResult {
-  url?: string;
-  title?: string;
   paperId?: string;
   primaryId?: string;
-  authors?: string[];
+  ids?: Record<string, string[]>;
+  title?: string;
   abstract?: string;
+  authors?: string[];
+  createdDate?: string;
+  updateDate?: string;
+  score?: number;
+  signals?: Record<string, unknown>;
+  url?: string;
   snippet?: string;
   description?: string;
   publishedAt?: string;

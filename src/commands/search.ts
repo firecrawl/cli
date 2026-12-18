@@ -43,7 +43,14 @@ const DISCOVERY_REFUSALS = [
 ];
 
 /**
- * Validate an ISO calendar date string (YYYY-MM-DD), rejecting impossible dates like 2026-02-30.
+ * Matches backend `searchDomainSchema`: valid lowercase hostname without protocol or path.
+ */
+const SEARCH_DOMAIN_RE =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * Validate an ISO calendar date string (YYYY-MM-DD), rejecting impossible dates like 2026-02-30
+ * or years before 1000 (matching backend `isValidIsoCalendarDate`).
  */
 export function validateIsoDate(value: string, flagName: string): string {
   const trimmed = value.trim();
@@ -58,6 +65,7 @@ export function validateIsoDate(value: string, flagName: string): string {
   const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (
+    year < 1000 ||
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
     date.getUTCDate() !== day
@@ -67,42 +75,58 @@ export function validateIsoDate(value: string, flagName: string): string {
   return trimmed;
 }
 
-function normalizeDomainForComparison(domain: string): string {
-  let normalized = domain.trim().toLowerCase();
-  normalized = normalized.replace(/^https?:\/\//, '').split(/[/?#]/, 1)[0];
-  normalized = normalized.replace(/\.+$/, '').replace(/^www\./, '');
+function normalizeAndValidateDomain(domain: string, flagName: string): string {
+  const normalized = domain.trim().toLowerCase();
+  if (!SEARCH_DOMAIN_RE.test(normalized)) {
+    throw new Error(
+      `${flagName} contains invalid domain "${domain}": must be a valid hostname without protocol or path`
+    );
+  }
   return normalized;
 }
 
 /**
- * Validate that includeDomains and excludeDomains do not overlap.
+ * Normalize and validate domain filters against the backend hostname schema,
+ * and reject exact overlaps between includeDomains and excludeDomains.
  */
 export function validateDomainFilters(
   includeDomains?: string[],
   excludeDomains?: string[]
-): void {
-  if (!includeDomains?.length || !excludeDomains?.length) {
-    return;
-  }
+): {
+  includeDomains?: string[];
+  excludeDomains?: string[];
+} {
+  const normalizedInclude = includeDomains?.length
+    ? includeDomains.map((d) =>
+        normalizeAndValidateDomain(d, '--include-domains')
+      )
+    : undefined;
+  const normalizedExclude = excludeDomains?.length
+    ? excludeDomains.map((d) =>
+        normalizeAndValidateDomain(d, '--exclude-domains')
+      )
+    : undefined;
 
-  const included = new Set(includeDomains.map(normalizeDomainForComparison));
-  const overlaps: string[] = [];
-  for (const domain of excludeDomains) {
-    const normalized = normalizeDomainForComparison(domain);
-    if (
-      normalized &&
-      included.has(normalized) &&
-      !overlaps.includes(normalized)
-    ) {
-      overlaps.push(normalized);
+  if (normalizedInclude && normalizedExclude) {
+    const included = new Set(normalizedInclude);
+    const overlaps: string[] = [];
+    for (const domain of normalizedExclude) {
+      if (included.has(domain) && !overlaps.includes(domain)) {
+        overlaps.push(domain);
+      }
+    }
+
+    if (overlaps.length > 0) {
+      throw new Error(
+        `--include-domains and --exclude-domains cannot overlap: ${overlaps.join(', ')}`
+      );
     }
   }
 
-  if (overlaps.length > 0) {
-    throw new Error(
-      `--include-domains and --exclude-domains cannot overlap: ${overlaps.join(', ')}`
-    );
-  }
+  return {
+    includeDomains: normalizedInclude,
+    excludeDomains: normalizedExclude,
+  };
 }
 
 /**
@@ -162,6 +186,13 @@ export function validateSearchOptions(options: SearchOptions): void {
     );
   }
 
+  if (options.lane === 'instant' && options.enrichment === true) {
+    throw new Error('--lane instant cannot be combined with --enrichment');
+  }
+  if (options.lane === 'ultra' && options.enrichment === false) {
+    throw new Error('--lane ultra cannot be combined with --no-enrichment');
+  }
+
   if (options.tbs && (options.from || options.to)) {
     throw new Error('--from/--to cannot be combined with --tbs');
   }
@@ -187,6 +218,10 @@ export function buildSearchRequestBody(options: SearchOptions): {
   keyless: boolean;
 } {
   validateSearchOptions(options);
+  const { includeDomains, excludeDomains } = validateDomainFilters(
+    options.includeDomains,
+    options.excludeDomains
+  );
 
   const keyless = isKeylessMode(
     options.apiKey,
@@ -231,12 +266,12 @@ export function buildSearchRequestBody(options: SearchOptions): {
     searchParams.lane = options.lane;
   }
 
-  if (options.includeDomains && options.includeDomains.length > 0) {
-    searchParams.includeDomains = options.includeDomains;
+  if (includeDomains && includeDomains.length > 0) {
+    searchParams.includeDomains = includeDomains;
   }
 
-  if (options.excludeDomains && options.excludeDomains.length > 0) {
-    searchParams.excludeDomains = options.excludeDomains;
+  if (excludeDomains && excludeDomains.length > 0) {
+    searchParams.excludeDomains = excludeDomains;
   }
 
   if (options.from || options.to) {
@@ -629,7 +664,11 @@ function formatSearchReadable(
       if (Array.isArray(result.authors) && result.authors.length > 0) {
         lines.push(`  Authors: ${result.authors.join(', ')}`);
       }
-      const published = result.publishedAt || result.date;
+      const published =
+        result.createdDate ||
+        result.updateDate ||
+        result.publishedAt ||
+        result.date;
       if (published) {
         lines.push(`  Date: ${published}`);
       } else if (result.year !== undefined) {
@@ -739,7 +778,9 @@ export async function handleSearchCommand(
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
         keyless: options.keyless,
-        keylessCapable: true,
+        keylessCapable: !(
+          options.domainTools || options.sources?.includes('alexandria')
+        ),
       },
       searchBody
     );
@@ -801,7 +842,7 @@ export async function handleSearchCommand(
     options.pretty ||
     Boolean(options.select && options.select.length > 0);
 
-  if (!hasResults && !(result.data.tools && wantsJson)) {
+  if (!hasResults && !wantsJson) {
     console.log('No results found.');
     return;
   }
