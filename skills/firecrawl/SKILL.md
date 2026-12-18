@@ -159,6 +159,8 @@ For interact, scrape multiple pages and interact with each independently using t
 ```bash
 firecrawl credit-usage
 firecrawl credit-usage --json --pretty -o .firecrawl/credits.json
+firecrawl credit-usage history
+firecrawl credit-usage history --bin day --by-endpoint --json
 firecrawl activity --endpoint scrape --limit 20
 firecrawl logs --follow --jsonl
 firecrawl interact profiles

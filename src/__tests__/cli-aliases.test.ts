@@ -96,6 +96,94 @@ describe('CLI compatibility aliases', { timeout: 30000 }, () => {
   );
 
   testWithBuiltCli(
+    'credit-usage history and credits history forward historical options and auth',
+    () => {
+      const flags = [
+        '--bin',
+        'day',
+        '--by-endpoint',
+        '--json',
+        '--pretty',
+        '-o',
+        'history.json',
+      ];
+      const canonical = run(['credit-usage', 'history', ...flags]);
+      const alias = run(['credits', 'history', ...flags]);
+      expect(canonical.status, canonical.stderr).toBe(0);
+      expect(alias.status, alias.stderr).toBe(0);
+      expect(alias.stdout).toBe(canonical.stdout);
+      expect(alias.stdout).toContain('AUTH_CHECK');
+      expect(alias.stdout).toContain('"historical":true');
+      expect(alias.stdout).toContain('"bin":"day"');
+      expect(alias.stdout).toContain('"byEndpoint":true');
+      expect(alias.stdout).toContain('"output":"history.json"');
+    }
+  );
+
+  testWithBuiltCli(
+    'credit-usage merges parent and history subcommand options',
+    () => {
+      const result = run([
+        'credit-usage',
+        '--json',
+        'history',
+        '--bin',
+        'day',
+        '--by-api-key',
+      ]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('AUTH_CHECK');
+      expect(result.stdout).toContain('"historical":true');
+      expect(result.stdout).toContain('"bin":"day"');
+      expect(result.stdout).toContain('"byApiKey":true');
+      expect(result.stdout).toContain('"json":true');
+    }
+  );
+
+  testWithBuiltCli(
+    'credit-usage history skips auth for custom --api-url and forwards apiUrl',
+    () => {
+      const result = run([
+        'credit-usage',
+        'history',
+        '--api-url',
+        'http://localhost:3002',
+        '--bin',
+        'day',
+      ]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).not.toContain('AUTH_CHECK');
+      expect(result.stdout).toContain('"historical":true');
+      expect(result.stdout).toContain('"apiUrl":"http://localhost:3002"');
+      expect(result.stdout).toContain('"bin":"day"');
+    }
+  );
+
+  testWithBuiltCli(
+    'credits preserves parent-level historical flags and authentication',
+    () => {
+      const flags = ['--bin', 'day', '--by-endpoint', '--json'];
+      const canonical = run(['credit-usage', ...flags]);
+      const alias = run(['credits', ...flags]);
+      expect(canonical.status, canonical.stderr).toBe(0);
+      expect(alias.status, alias.stderr).toBe(0);
+      expect(alias.stdout).toBe(canonical.stdout);
+      expect(alias.stdout).toContain('AUTH_CHECK');
+      expect(alias.stdout).toContain('"bin":"day"');
+      expect(alias.stdout).toContain('"byEndpoint":true');
+    }
+  );
+
+  testWithBuiltCli(
+    'credit-usage rejects invalid --bin values via CLI validation',
+    () => {
+      const result = run(['credit-usage', 'history', '--bin', 'week']);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('month, day');
+    }
+  );
+
+  testWithBuiltCli(
     'status shows the existing unauthenticated overview without login',
     () => {
       const canonical = run(['--status']);

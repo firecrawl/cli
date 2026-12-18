@@ -909,12 +909,33 @@ firecrawl status --json --pretty
 ### `credit-usage` - Check your credits
 
 ```bash
-# Show credit usage
+# Show current credit balance
 firecrawl credit-usage
 
 # Output as JSON
 firecrawl credit-usage --json --pretty
+
+# Show historical credit usage (last 90 days, monthly by default)
+firecrawl credit-usage history
+
+# Daily breakdown (UTC) or split by endpoint / API key
+firecrawl credit-usage history --bin day
+firecrawl credit-usage history --by-endpoint
+firecrawl credit-usage history --by-api-key --json --pretty
+
+# Equivalent flags directly on credit-usage (or credits alias)
+firecrawl credit-usage --historical --bin day --by-endpoint
 ```
+
+| Option                | Description                                                                      |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `--historical`        | Show historical credit usage over the last 90 days (same as `history`)           |
+| `--bin <period>`      | Period length for historical usage: `month` (default) or `day` (UTC)             |
+| `--by-endpoint`       | Break historical usage down by endpoint (`scrape`, `search`, `crawl`, ...)       |
+| `--by-api-key`        | Break historical usage down by API key (cannot be combined with `--by-endpoint`) |
+| `-o, --output <path>` | Save output to file                                                              |
+| `--json`              | Output as JSON format                                                            |
+| `--pretty`            | Pretty print JSON output (only applies with `--json`)                            |
 
 ---
 
