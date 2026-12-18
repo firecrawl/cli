@@ -51,6 +51,8 @@ export interface CrawlOptions {
   webhook?: string | Record<string, unknown>;
   /** Cancel active crawl job */
   cancel?: boolean;
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
 }
 
 export interface CrawlResult {

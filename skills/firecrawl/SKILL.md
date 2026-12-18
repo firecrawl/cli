@@ -118,6 +118,14 @@ grep -n "keyword" .firecrawl/file.md
 
 Single format outputs raw content. Multiple formats (e.g., `--format markdown,links`) output JSON. Use `jq` to work with JSON output, e.g. `jq -r '.data.web[].url' .firecrawl/search.json`.
 
+### Piping, Shaping, Keyless, and Dry-Run
+
+- **Unix piping & JSONL**: Use `search --urls` to emit one deduplicated URL per line, pipe into `scrape --stdin --jsonl` or `batch-scrape --stdin` (or `--urls-file -`), and use `search --jsonl` or `map --jsonl` for compact NDJSON streams.
+- **Output shaping**: Use `--select <dot.paths>` on `scrape`, `search`, and `map` (implies JSON output unless `--jsonl` is set) and `--max-chars <n>` on `scrape` and `search` to bound text content fields without truncating URLs or IDs.
+- **Search v2 filters**: Narrow `search` with `--include-domains`, `--exclude-domains`, `--from`/`--to` (`YYYY-MM-DD`, mutually exclusive with `--tbs`), `--lane instant|ultra`, `--sources papers`, and `--pretty`.
+- **Keyless override**: Pass `--keyless` (alias `--anonymous`) on `scrape`, `search`, `parse`, or `interact` to force the keyless cloud tier and ignore stored credentials or `FIRECRAWL_API_KEY`.
+- **Local dry-run**: Pass `--dry-run` on `scrape`, `search`, `map`, `crawl`, `batch-scrape`, `parse`, `agent`, or `monitor create|update|delete|run` to validate options and preview the JSON request locally without credentials or network calls.
+
 ## Feedback
 
 After using search results, send `firecrawl search-feedback` (the first feedback per search refunds 1 credit). The full pattern, guard, and rules live in [firecrawl-search](../firecrawl-search/SKILL.md).

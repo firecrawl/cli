@@ -377,6 +377,12 @@ firecrawl scrape https://firecrawl.dev https://firecrawl.dev/blog https://docs.f
 | `--proxy <proxy>`           | Proxy mode for scraping (for example, `auto`, `basic`)                        |
 | `-o, --output <path>`       | Save output to file                                                           |
 | `--json`                    | Output as JSON format                                                         |
+| `--jsonl`                   | Output one compact JSON record per line (NDJSON)                              |
+| `--stdin`                   | Read newline-separated URLs from stdin (blank lines and `#` comments ignored) |
+| `--select <fields>`         | Comma-separated dot-path fields to project in JSON/JSONL output               |
+| `--max-chars <n>`           | Truncate text content fields to at most `n` characters                        |
+| `--keyless` / `--anonymous` | Force the keyless free tier, ignoring stored credentials and env API keys     |
+| `--dry-run`                 | Validate options locally and print the API request JSON without sending it    |
 | `--pretty`                  | Pretty print JSON output                                                      |
 | `--timing`                  | Show request timing info                                                      |
 
@@ -470,29 +476,47 @@ firecrawl search "firecrawl tutorials" --scrape
 firecrawl search "API documentation" --scrape --scrape-formats markdown,links
 
 # Output as pretty JSON
-firecrawl search "AI data tools"
+firecrawl search "AI data tools" --pretty
+
+# Domain and date filters, lane, and papers source
+firecrawl search "transformer architecture" --include-domains arxiv.org,nature.com --from 2026-01-01 --to 2026-06-30 --lane ultra --sources web,papers
+
+# Pipe search URLs straight into scrape or batch-scrape
+firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --select url,metadata.title,markdown --max-chars 500
 ```
 
 #### Search Options
 
-| Option                       | Description                                                                                                                                                                                                       |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--limit <n>`                | Maximum results (default: 5, max: 100)                                                                                                                                                                            |
-| `--sources <sources>`        | Comma-separated: `web`, `images`, `news`, `alexandria` (default: web). With an API key, `alexandria` is always added with domain matching; `--no-domain-tools` turns domain matching off                          |
-| `--categories <categories>`  | Comma-separated: `research` (research-affiliated websites -- for papers use [`research search-papers`](#research---search-research-papers)), `pdf`, `developer`, `gov` (cannot be combined with other categories) |
-| `--tbs <value>`              | Time filter: `qdr:h` (hour), `qdr:d` (day), `qdr:w` (week), `qdr:m` (month), `qdr:y` (year)                                                                                                                       |
-| `--location <location>`      | Geo-targeting (e.g., "Germany", "San Francisco,California,United States")                                                                                                                                         |
-| `--country <code>`           | ISO country code (default: US)                                                                                                                                                                                    |
-| `--timeout <ms>`             | Timeout in milliseconds (default: 60000)                                                                                                                                                                          |
-| `--highlights`               | Query-relevant highlights for web and news when available (default)                                                                                                                                               |
-| `--no-highlights`            | Keep the original search snippets                                                                                                                                                                                 |
-| `--ignore-invalid-urls`      | Exclude URLs invalid for other Firecrawl endpoints                                                                                                                                                                |
-| `--scrape`                   | Enable scraping of search results                                                                                                                                                                                 |
-| `--scrape-formats <formats>` | Scrape formats when `--scrape` enabled (default: markdown)                                                                                                                                                        |
-| `--only-main-content`        | Include only the main content when scraping (the API default)                                                                                                                                                     |
-| `--full-page`                | Keep the whole page when scraping, including navs and footers                                                                                                                                                     |
-| `-o, --output <path>`        | Save to file                                                                                                                                                                                                      |
-| `--json`                     | Output as compact JSON                                                                                                                                                                                            |
+| Option                        | Description                                                                                                                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--limit <n>`                 | Maximum results (default: 5, max: 100)                                                                                                                                                                            |
+| `--sources <sources>`         | Comma-separated: `web`, `images`, `news`, `papers`, `alexandria` (default: web). With an API key, `alexandria` is always added with domain matching; `--no-domain-tools` turns domain matching off                |
+| `--categories <categories>`   | Comma-separated: `research` (research-affiliated websites -- for papers use [`research search-papers`](#research---search-research-papers)), `pdf`, `developer`, `gov` (cannot be combined with other categories) |
+| `--include-domains <domains>` | Comma-separated domains to restrict results to                                                                                                                                                                    |
+| `--exclude-domains <domains>` | Comma-separated domains to exclude from results                                                                                                                                                                   |
+| `--from <YYYY-MM-DD>`         | Inclusive lower date bound (cannot be combined with `--tbs`)                                                                                                                                                      |
+| `--to <YYYY-MM-DD>`           | Inclusive upper date bound (cannot be combined with `--tbs`)                                                                                                                                                      |
+| `--lane <lane>`               | Search lane: `instant` (default) or `ultra`                                                                                                                                                                       |
+| `--tbs <value>`               | Time filter: `qdr:h` (hour), `qdr:d` (day), `qdr:w` (week), `qdr:m` (month), `qdr:y` (year)                                                                                                                       |
+| `--location <location>`       | Geo-targeting (e.g., "Germany", "San Francisco,California,United States")                                                                                                                                         |
+| `--country <code>`            | ISO country code (default: US)                                                                                                                                                                                    |
+| `--timeout <ms>`              | Timeout in milliseconds (default: 60000)                                                                                                                                                                          |
+| `--highlights`                | Query-relevant highlights for web and news when available (default)                                                                                                                                               |
+| `--no-highlights`             | Keep the original search snippets                                                                                                                                                                                 |
+| `--ignore-invalid-urls`       | Exclude URLs invalid for other Firecrawl endpoints                                                                                                                                                                |
+| `--scrape`                    | Enable scraping of search results                                                                                                                                                                                 |
+| `--scrape-formats <formats>`  | Scrape formats when `--scrape` enabled (default: markdown)                                                                                                                                                        |
+| `--only-main-content`         | Include only the main content when scraping (the API default)                                                                                                                                                     |
+| `--full-page`                 | Keep the whole page when scraping, including navs and footers                                                                                                                                                     |
+| `-o, --output <path>`         | Save to file                                                                                                                                                                                                      |
+| `--json`                      | Output as compact JSON                                                                                                                                                                                            |
+| `--pretty`                    | Pretty print JSON output (implies `--json`)                                                                                                                                                                       |
+| `--jsonl`                     | Output one source-tagged compact JSON record per line (NDJSON)                                                                                                                                                    |
+| `--urls`                      | Output one deduplicated result URL per line for piping                                                                                                                                                            |
+| `--select <fields>`           | Comma-separated dot-path fields to project in JSON/JSONL output                                                                                                                                                   |
+| `--max-chars <n>`             | Truncate text content fields to at most `n` characters                                                                                                                                                            |
+| `--keyless` / `--anonymous`   | Force the keyless free tier, ignoring stored credentials and env API keys                                                                                                                                         |
+| `--dry-run`                   | Validate options locally and print the API request JSON without sending it                                                                                                                                        |
 
 #### Examples
 
@@ -725,16 +749,19 @@ firecrawl map https://example.com --limit 500
 
 #### Map Options
 
-| Option                      | Description                       |
-| --------------------------- | --------------------------------- |
-| `--limit <n>`               | Maximum URLs to discover          |
-| `--search <query>`          | Filter URLs by search query       |
-| `--sitemap <mode>`          | `include`, `skip`, or `only`      |
-| `--include-subdomains`      | Include subdomains                |
-| `--ignore-query-parameters` | Dedupe URLs with different params |
-| `--timeout <seconds>`       | Request timeout                   |
-| `--json`                    | Output as JSON                    |
-| `-o, --output <path>`       | Save to file                      |
+| Option                      | Description                                                          |
+| --------------------------- | -------------------------------------------------------------------- |
+| `--limit <n>`               | Maximum URLs to discover                                             |
+| `--search <query>`          | Filter URLs by search query                                          |
+| `--sitemap <mode>`          | `include`, `skip`, or `only`                                         |
+| `--include-subdomains`      | Include subdomains                                                   |
+| `--ignore-query-parameters` | Dedupe URLs with different params                                    |
+| `--timeout <seconds>`       | Request timeout                                                      |
+| `--json`                    | Output as JSON                                                       |
+| `--jsonl`                   | Output one compact JSON link object per line (NDJSON)                |
+| `--select <fields>`         | Comma-separated dot-path fields to project in JSON/JSONL output      |
+| `--dry-run`                 | Validate options locally and preview the API request without sending |
+| `-o, --output <path>`       | Save to file                                                         |
 
 #### Examples
 
@@ -845,7 +872,9 @@ firecrawl batch-scrape <job-id> --cancel
 
 | Option                         | Description                                                     |
 | ------------------------------ | --------------------------------------------------------------- |
-| `--urls-file <path>`           | File with one URL per line                                      |
+| `--urls-file <path>`           | File with one URL per line, or `-` to read from stdin           |
+| `--stdin`                      | Read newline-separated URLs from stdin                          |
+| `--dry-run`                    | Validate options locally and preview the API request JSON       |
 | `-f, --format <formats>`       | Output format(s), comma-separated                               |
 | `--only-main-content`          | Extract only main content (the default)                         |
 | `--full-page`                  | Keep the whole page, including navs and footers                 |
@@ -1223,8 +1252,23 @@ firecrawl batch-scrape --urls-file urls.txt --format markdown,links --wait -o re
 ### Combine with other tools
 
 ```bash
-# Extract links and process with jq
-firecrawl https://example.com --format links | jq '.links[].url'
+# Pipe search URLs directly into scrape (streaming JSONL with field projection and truncation)
+firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --select metadata.title,markdown --max-chars 500
+
+# Pipe map URLs into batch-scrape via --stdin or --urls-file -
+firecrawl map https://docs.example.com --limit 20 | firecrawl batch-scrape --stdin --wait -o batch.json
+
+# Stream search or map results as JSONL for jq
+firecrawl search "web scraping" --jsonl --select source,title,url | jq -r '.url'
+firecrawl map https://example.com --jsonl --select url,title
+
+# Preview requests locally without credentials or network calls
+firecrawl search "firecrawl" --include-domains docs.firecrawl.dev --from 2026-01-01 --dry-run --pretty
+firecrawl monitor create --name "Blog" --schedule "every 1 hour" --page https://example.com/blog --dry-run
+
+# Force the keyless free tier even when an API key is stored
+firecrawl scrape https://example.com --keyless
+firecrawl search "example query" --anonymous
 
 # Convert to PDF (with pandoc)
 firecrawl https://example.com | pandoc -o document.pdf

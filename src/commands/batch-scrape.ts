@@ -8,6 +8,7 @@ import type {
   BatchScrapeResult,
 } from '../types/batch-scrape';
 import { getClient } from '../utils/client';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import {
   parseFormats,
   validateNetworkUrls,
@@ -15,6 +16,11 @@ import {
 } from '../utils/options';
 import { writeOutput } from '../utils/output';
 import { createProgressLine } from '../utils/spinner';
+import {
+  mergeAndNormalizeUrls,
+  parseUrlLines,
+  readUrlsFromStream,
+} from '../utils/stdin';
 import { normalizeUrl } from '../utils/url';
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
@@ -35,13 +41,41 @@ export function collectBatchScrapeUrls(
     } catch {
       throw new Error(`Could not read --urls-file: ${urlsFile}`);
     }
-    fromFile = content
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('#'));
+    fromFile = parseUrlLines(content);
   }
 
   return [...new Set([...positional, ...fromFile].map(normalizeUrl))];
+}
+
+/**
+ * Collect URLs from positional arguments, an optional file (or "-" for stdin),
+ * and/or explicit --stdin. Blank lines and lines starting with # are ignored.
+ */
+export async function collectBatchScrapeUrlsAsync(
+  positional: string[],
+  options: {
+    urlsFile?: string;
+    stdin?: boolean;
+    stdinStream?: NodeJS.ReadableStream;
+  } = {}
+): Promise<string[]> {
+  const { urlsFile, stdin, stdinStream } = options;
+  let fromFile: string[] = [];
+  const wantsStdin = Boolean(stdin) || urlsFile === '-';
+
+  if (urlsFile && urlsFile !== '-') {
+    let content: string;
+    try {
+      content = readFileSync(urlsFile, 'utf-8');
+    } catch {
+      throw new Error(`Could not read --urls-file: ${urlsFile}`);
+    }
+    fromFile = parseUrlLines(content);
+  }
+
+  const fromStdin = wantsStdin ? await readUrlsFromStream(stdinStream) : [];
+
+  return mergeAndNormalizeUrls([positional, fromFile, fromStdin]);
 }
 
 function upsertFormatObject(
@@ -269,6 +303,83 @@ export async function executeBatchScrape(
 export async function handleBatchScrapeCommand(
   options: BatchScrapeCommandOptions
 ): Promise<void> {
+  if (options.dryRun) {
+    const { jobId, urls = [] } = options;
+    const ctx = {
+      apiKey: options.apiKey,
+      apiUrl: options.apiUrl,
+    };
+
+    if ((options.cancel || options.status) && !jobId) {
+      console.error(
+        'Error:',
+        `${options.cancel ? 'Cancel' : 'Status'} mode requires a job ID`
+      );
+      process.exit(1);
+      return;
+    }
+
+    if (options.cancel && jobId) {
+      const preview = buildDryRunPreview(
+        'DELETE',
+        `/v2/batch/scrape/${encodeURIComponent(jobId)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    if (jobId) {
+      const preview = buildDryRunPreview(
+        'GET',
+        `/v2/batch/scrape/${encodeURIComponent(jobId)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    if (urls.length === 0) {
+      console.error(
+        'Error:',
+        'At least one URL is required. Pass URLs as arguments, use --urls-file, or pipe via --stdin.'
+      );
+      process.exit(1);
+      return;
+    }
+
+    let scrapeOptions: Record<string, unknown>;
+    try {
+      scrapeOptions = buildBatchScrapeOptions(options);
+    } catch (error) {
+      console.error(
+        'Error:',
+        error instanceof Error ? error.message : 'Unknown error occurred'
+      );
+      process.exit(1);
+      return;
+    }
+
+    const body: Record<string, unknown> = {
+      urls,
+      ...scrapeOptions,
+      integration: 'cli',
+    };
+    if (options.webhook) {
+      body.webhook = options.webhook;
+    }
+    if (options.maxConcurrency !== undefined) {
+      body.maxConcurrency = options.maxConcurrency;
+    }
+    if (options.ignoreInvalidUrls) {
+      body.ignoreInvalidURLs = true;
+    }
+
+    const preview = buildDryRunPreview('POST', '/v2/batch/scrape', ctx, body);
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
   const result = await executeBatchScrape(options);
 
   if (!result.success) {

@@ -20,6 +20,7 @@ import * as fs from 'fs';
 import { Command } from 'commander';
 import { getConfig, validateConfig } from '../utils/config';
 import { getCliOrigin } from '../utils/agent-origin';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { writeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
 import { apiFetch } from '../utils/oauth';
@@ -399,6 +400,11 @@ export function createMonitorCommand(): Command {
         '--goal <text>',
         'Plain-language goal for the AI change judge (auto-enables the judge)'
       )
+      .option(
+        '--dry-run',
+        'Validate options and preview the API request without sending it',
+        false
+      )
       .addHelpText(
         'after',
         `
@@ -438,6 +444,20 @@ whole web each check and alerts on new results matching your --goal (required wi
           emailRecipients: options.email,
           retentionDays: options.retentionDays,
         });
+      if (options.dryRun) {
+        const requestBody =
+          body && typeof body === 'object' && !Array.isArray(body)
+            ? { ...(body as Record<string, unknown>), origin: getCliOrigin() }
+            : body;
+        const preview = buildDryRunPreview(
+          'POST',
+          '/v2/monitor',
+          { apiKey: options.apiKey, apiUrl: options.apiUrl },
+          requestBody
+        );
+        emitDryRunPreview(preview, options);
+        return;
+      }
       const payload = await monitorRequest('/monitor', options, {
         method: 'POST',
         body,
@@ -511,6 +531,11 @@ whole web each check and alerts on new results matching your --goal (required wi
       .option('--timezone <tz>', 'Schedule timezone')
       .option('--state <state>', 'active | paused')
       .option('--retention-days <n>', 'Snapshot retention window', parseInt)
+      .option(
+        '--dry-run',
+        'Validate options and preview the API request without sending it',
+        false
+      )
   ).action(async (monitorId: string, file: string | undefined, options) => {
     try {
       const fromJson = await readJsonPayload(file, {
@@ -539,6 +564,16 @@ whole web each check and alerts on new results matching your --goal (required wi
           );
         }
       }
+      if (options.dryRun) {
+        const preview = buildDryRunPreview(
+          'PATCH',
+          `/v2/monitor/${encodeURIComponent(monitorId)}`,
+          { apiKey: options.apiKey, apiUrl: options.apiUrl },
+          { ...body, origin: getCliOrigin() }
+        );
+        emitDryRunPreview(preview, options);
+        return;
+      }
       const payload = await monitorRequest(
         `/monitor/${encodeURIComponent(monitorId)}`,
         options,
@@ -556,8 +591,22 @@ whole web each check and alerts on new results matching your --goal (required wi
       .command('delete')
       .description('Delete a monitor')
       .argument('<monitorId>', 'Monitor ID')
+      .option(
+        '--dry-run',
+        'Preview the API request without deleting the monitor',
+        false
+      )
   ).action(async (monitorId, options) => {
     try {
+      if (options.dryRun) {
+        const preview = buildDryRunPreview(
+          'DELETE',
+          `/v2/monitor/${encodeURIComponent(monitorId)}`,
+          { apiKey: options.apiKey, apiUrl: options.apiUrl }
+        );
+        emitDryRunPreview(preview, options);
+        return;
+      }
       const payload = await monitorRequest(
         `/monitor/${encodeURIComponent(monitorId)}`,
         options,
@@ -575,8 +624,22 @@ whole web each check and alerts on new results matching your --goal (required wi
       .command('run')
       .description('Trigger a check immediately')
       .argument('<monitorId>', 'Monitor ID')
+      .option(
+        '--dry-run',
+        'Preview the API request without triggering a check',
+        false
+      )
   ).action(async (monitorId, options) => {
     try {
+      if (options.dryRun) {
+        const preview = buildDryRunPreview(
+          'POST',
+          `/v2/monitor/${encodeURIComponent(monitorId)}/run`,
+          { apiKey: options.apiKey, apiUrl: options.apiUrl }
+        );
+        emitDryRunPreview(preview, options);
+        return;
+      }
       const payload = await monitorRequest(
         `/monitor/${encodeURIComponent(monitorId)}/run`,
         options,

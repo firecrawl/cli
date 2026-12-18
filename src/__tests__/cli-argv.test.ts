@@ -548,4 +548,364 @@ describe('CLI argv parsing', () => {
       }
     }
   );
+
+  testWithBuiltCli(
+    'supports --dry-run without credentials across auth-required and keyless commands',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-dry-run-'));
+      const sampleHtml = join(dir, 'sample.html');
+      writeFileSync(sampleHtml, '<html><body>Hello</body></html>');
+      const cleanEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: dir,
+        FIRECRAWL_NO_UPDATE_CHECK: '1',
+      };
+      delete cleanEnv.FIRECRAWL_API_KEY;
+      delete cleanEnv.FIRECRAWL_API_URL;
+
+      try {
+        const cases: Array<{
+          args: string[];
+          method: string;
+          path: string;
+          auth: string;
+        }> = [
+          {
+            args: ['scrape', 'https://example.com', '--dry-run'],
+            method: 'POST',
+            path: '/v2/scrape',
+            auth: 'keyless',
+          },
+          {
+            args: [
+              'search',
+              'firecrawl',
+              '--include-domains',
+              'docs.firecrawl.dev',
+              '--exclude-domains',
+              'spam.example.com',
+              '--from',
+              '2026-01-01',
+              '--to',
+              '2026-12-01',
+              '--lane',
+              'ultra',
+              '--sources',
+              'web,papers',
+              '--dry-run',
+            ],
+            method: 'POST',
+            path: '/v2/search',
+            auth: 'keyless',
+          },
+          {
+            args: ['map', 'https://example.com', '--limit', '10', '--dry-run'],
+            method: 'POST',
+            path: '/v2/map',
+            auth: 'none',
+          },
+          {
+            args: ['crawl', 'https://example.com', '--limit', '5', '--dry-run'],
+            method: 'POST',
+            path: '/v2/crawl',
+            auth: 'none',
+          },
+          {
+            args: [
+              'batch-scrape',
+              'https://example.com',
+              'https://example.org',
+              '--dry-run',
+            ],
+            method: 'POST',
+            path: '/v2/batch/scrape',
+            auth: 'none',
+          },
+          {
+            args: ['parse', sampleHtml, '--dry-run'],
+            method: 'POST',
+            path: '/v2/parse',
+            auth: 'keyless',
+          },
+          {
+            args: ['agent', 'Find the homepage title', '--dry-run'],
+            method: 'POST',
+            path: '/v2/agent',
+            auth: 'none',
+          },
+          {
+            args: [
+              'monitor',
+              'create',
+              '--name',
+              'Pricing',
+              '--schedule',
+              'every 1 hour',
+              '--page',
+              'https://example.com/pricing',
+              '--dry-run',
+            ],
+            method: 'POST',
+            path: '/v2/monitor',
+            auth: 'none',
+          },
+          {
+            args: [
+              'monitor',
+              'update',
+              'mon_1',
+              '--state',
+              'paused',
+              '--dry-run',
+            ],
+            method: 'PATCH',
+            path: '/v2/monitor/mon_1',
+            auth: 'none',
+          },
+          {
+            args: ['monitor', 'delete', 'mon_1', '--dry-run'],
+            method: 'DELETE',
+            path: '/v2/monitor/mon_1',
+            auth: 'none',
+          },
+          {
+            args: ['monitor', 'run', 'mon_1', '--dry-run'],
+            method: 'POST',
+            path: '/v2/monitor/mon_1/run',
+            auth: 'none',
+          },
+        ];
+
+        for (const testCase of cases) {
+          const result = spawnSync(
+            process.execPath,
+            [cliPath, ...testCase.args],
+            {
+              cwd: process.cwd(),
+              encoding: 'utf8',
+              env: cleanEnv,
+            }
+          );
+          expect(
+            result.status,
+            `${testCase.args.join(' ')}: ${result.stderr}`
+          ).toBe(0);
+          const preview = JSON.parse(result.stdout.trim());
+          expect(preview.dryRun).toBe(true);
+          expect(preview.method).toBe(testCase.method);
+          expect(preview.url).toBe(`https://api.firecrawl.dev${testCase.path}`);
+          expect(preview.auth).toBe(testCase.auth);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'supports --stdin piping on scrape and batch-scrape and --urls-file -',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-stdin-'));
+      const cleanEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: dir,
+        FIRECRAWL_NO_UPDATE_CHECK: '1',
+      };
+      delete cleanEnv.FIRECRAWL_API_KEY;
+
+      try {
+        const scrapePipe = spawnSync(
+          process.execPath,
+          [cliPath, 'scrape', '--stdin', '--jsonl', '--dry-run'],
+          {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: cleanEnv,
+            input: '# urls\nhttps://a.example.com\n\nb.example.com\n',
+          }
+        );
+        expect(scrapePipe.status, scrapePipe.stderr).toBe(0);
+        const scrapeLines = scrapePipe.stdout
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+        expect(scrapeLines).toHaveLength(2);
+        expect(scrapeLines[0].body.url).toBe('https://a.example.com');
+        expect(scrapeLines[1].body.url).toBe('https://b.example.com');
+
+        const emptyScrapePipe = spawnSync(
+          process.execPath,
+          [cliPath, 'scrape', '--stdin', '--dry-run'],
+          {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: cleanEnv,
+            input: '# only comments\n\n',
+          }
+        );
+        expect(emptyScrapePipe.status).toBe(1);
+        expect(emptyScrapePipe.stderr).toContain('No URLs provided on stdin');
+
+        const batchStdin = spawnSync(
+          process.execPath,
+          [cliPath, 'batch-scrape', '--stdin', '--dry-run'],
+          {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: cleanEnv,
+            input: 'https://one.example.com\ntwo.example.com\n',
+          }
+        );
+        expect(batchStdin.status, batchStdin.stderr).toBe(0);
+        expect(JSON.parse(batchStdin.stdout.trim()).body.urls).toEqual([
+          'https://one.example.com',
+          'https://two.example.com',
+        ]);
+
+        const batchDash = spawnSync(
+          process.execPath,
+          [cliPath, 'batch-scrape', '--urls-file', '-', '--dry-run'],
+          {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: cleanEnv,
+            input: 'https://dash.example.com\n',
+          }
+        );
+        expect(batchDash.status, batchDash.stderr).toBe(0);
+        expect(JSON.parse(batchDash.stdout.trim()).body.urls).toEqual([
+          'https://dash.example.com',
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'enforces --keyless / --anonymous override and validates new search flags locally',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-keyless-'));
+      const envWithKey: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: dir,
+        FIRECRAWL_API_KEY: 'fc-secret-env-key',
+        FIRECRAWL_NO_UPDATE_CHECK: '1',
+      };
+
+      try {
+        for (const flag of ['--keyless', '--anonymous']) {
+          const searchRes = spawnSync(
+            process.execPath,
+            [cliPath, 'search', 'docs', flag, '--dry-run'],
+            { cwd: process.cwd(), encoding: 'utf8', env: envWithKey }
+          );
+          expect(searchRes.status, searchRes.stderr).toBe(0);
+          expect(searchRes.stdout).not.toContain('fc-secret-env-key');
+          const preview = JSON.parse(searchRes.stdout.trim());
+          expect(preview.auth).toBe('keyless');
+          expect(preview.body.sources).toEqual([{ type: 'web' }]);
+          expect(preview.body.domainTools).toBe(false);
+        }
+
+        const conflicts: Array<[string[], string]> = [
+          [
+            ['scrape', 'https://example.com', '--keyless', '--api-key', 'fc-1'],
+            '--keyless cannot be combined with --api-key',
+          ],
+          [
+            [
+              'search',
+              'query',
+              '--anonymous',
+              '--api-url',
+              'http://localhost:3002',
+            ],
+            'custom --api-url',
+          ],
+          [
+            ['scrape', 'benzinga/news/search', '--keyless'],
+            '--keyless cannot be combined with Alexandria',
+          ],
+          [
+            [
+              'search',
+              'overlap',
+              '--include-domains',
+              'www.example.com',
+              '--exclude-domains',
+              'example.com',
+              '--dry-run',
+            ],
+            'cannot overlap',
+          ],
+          [
+            ['search', 'bad date', '--from', '2026-02-30', '--dry-run'],
+            'not a valid calendar date',
+          ],
+          [
+            [
+              'search',
+              'conflict',
+              '--from',
+              '2026-01-01',
+              '--tbs',
+              'qdr:w',
+              '--dry-run',
+            ],
+            'cannot be combined with --tbs',
+          ],
+          [
+            ['search', 'pipe', '--urls', '--json', '--dry-run'],
+            '--urls cannot be combined with --json or --jsonl',
+          ],
+          [
+            ['search', 'pipe', '--urls', '--select', 'url', '--dry-run'],
+            '--urls cannot be combined with --select',
+          ],
+          [
+            ['scrape', 'https://example.com', '--select', '__proto__'],
+            'not allowed',
+          ],
+          [
+            ['scrape', 'https://example.com', '--max-chars', '0'],
+            'positive integer',
+          ],
+        ];
+
+        for (const [args, expectedError] of conflicts) {
+          const res = spawnSync(process.execPath, [cliPath, ...args], {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: envWithKey,
+          });
+          expect(res.status, args.join(' ')).toBe(1);
+          expect(res.stderr).toContain(expectedError);
+        }
+
+        // Verify --pretty is exposed on search --help
+        const searchHelp = spawnSync(
+          process.execPath,
+          [cliPath, 'search', '--help'],
+          { cwd: process.cwd(), encoding: 'utf8', env: envWithKey }
+        );
+        expect(searchHelp.status).toBe(0);
+        expect(searchHelp.stdout).toContain('--pretty');
+        expect(searchHelp.stdout).toContain('--urls');
+        expect(searchHelp.stdout).toContain('--jsonl');
+        expect(searchHelp.stdout).toContain('--include-domains');
+        expect(searchHelp.stdout).toContain('--exclude-domains');
+        expect(searchHelp.stdout).toContain('--from');
+        expect(searchHelp.stdout).toContain('--to');
+        expect(searchHelp.stdout).toContain('--lane');
+        expect(searchHelp.stdout).toContain('--keyless');
+        expect(searchHelp.stdout).toContain('--dry-run');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });

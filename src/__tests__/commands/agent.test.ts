@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { executeAgent } from '../../commands/agent';
+import { executeAgent, handleAgentCommand } from '../../commands/agent';
 import { getClient } from '../../utils/client';
 import { initializeConfig, isUsingOAuthLogin } from '../../utils/config';
 import { setupTest, teardownTest } from '../utils/mock-client';
@@ -94,5 +94,61 @@ describe('executeAgent start failures', () => {
     const result = await executeAgent({ prompt: 'Find the title' });
 
     expect(result.error).toBe('Insufficient credits');
+  });
+
+  it('previews start, status, and cancel agent requests in dry-run mode without calling API', async () => {
+    const jobId = '550e8400-e29b-41d4-a716-446655440000';
+    const chunks: string[] = [];
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+      chunk: any
+    ) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as any);
+
+    try {
+      await handleAgentCommand({
+        prompt: 'Find pricing tiers',
+        urls: ['https://example.com'],
+        model: 'spark-2',
+        maxCredits: 50,
+        dryRun: true,
+      });
+      expect(JSON.parse(chunks.join('').trim())).toEqual({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/agent',
+        auth: 'none',
+        body: {
+          prompt: 'Find pricing tiers',
+          urls: ['https://example.com'],
+          model: 'spark-2',
+          maxCredits: 50,
+          integration: 'cli',
+        },
+      });
+
+      chunks.length = 0;
+      await handleAgentCommand({ prompt: jobId, dryRun: true });
+      expect(JSON.parse(chunks.join('').trim())).toEqual({
+        dryRun: true,
+        method: 'GET',
+        url: `https://api.firecrawl.dev/v2/agent/${jobId}`,
+        auth: 'none',
+      });
+
+      chunks.length = 0;
+      await handleAgentCommand({ prompt: jobId, cancel: true, dryRun: true });
+      expect(JSON.parse(chunks.join('').trim())).toEqual({
+        dryRun: true,
+        method: 'DELETE',
+        url: `https://api.firecrawl.dev/v2/agent/${jobId}`,
+        auth: 'none',
+      });
+    } finally {
+      stdoutSpy.mockRestore();
+    }
+
+    expect(mockClient.startAgent).not.toHaveBeenCalled();
   });
 });

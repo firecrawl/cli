@@ -1048,4 +1048,362 @@ describe('executeSearch', () => {
       );
     });
   });
+
+  describe('Search v2 flags, piping, output shaping, keyless override, and dry-run', () => {
+    const writtenOutput = () =>
+      vi.mocked(writeOutput).mock.calls.at(-1)?.[0] as string;
+
+    it('forwards includeDomains, excludeDomains, date range, lane, and papers source', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          web: [{ url: 'https://docs.example.com/a', title: 'Doc A' }],
+          papers: [
+            {
+              url: 'https://arxiv.org/abs/1706.03762',
+              title: 'Attention Is All You Need',
+              primaryId: 'arxiv:1706.03762',
+              authors: ['Vaswani et al.'],
+              publishedAt: '2017-06-12',
+              abstract: 'Transformer architecture abstract.',
+            },
+          ],
+        })
+      );
+
+      const res = await executeSearch({
+        query: 'transformers',
+        includeDomains: ['docs.example.com', 'arxiv.org'],
+        excludeDomains: ['spam.example.com'],
+        from: '2026-01-01',
+        to: '2026-06-30',
+        lane: 'ultra',
+        sources: ['web', 'papers'],
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.data?.papers).toHaveLength(1);
+      expect(mockHttpPost).toHaveBeenCalledWith(
+        '/v2/search',
+        expect.objectContaining({
+          query: 'transformers',
+          includeDomains: ['docs.example.com', 'arxiv.org'],
+          excludeDomains: ['spam.example.com'],
+          date: { from: '2026-01-01', to: '2026-06-30' },
+          lane: 'ultra',
+          sources: [
+            { type: 'web' },
+            { type: 'papers' },
+            { type: 'alexandria' },
+          ],
+        })
+      );
+    });
+
+    it('rejects overlapping includeDomains and excludeDomains (case-insensitive, stripping www.)', async () => {
+      const res = await executeSearch({
+        query: 'overlap test',
+        includeDomains: ['WWW.Example.com'],
+        excludeDomains: ['example.com'],
+      });
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('cannot overlap');
+      expect(mockHttpPost).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid calendar dates, inverted ranges, and --from/--to combined with --tbs', async () => {
+      const badCalendar = await executeSearch({
+        query: 'dates',
+        from: '2026-02-30',
+      });
+      expect(badCalendar.success).toBe(false);
+      expect(badCalendar.error).toContain('not a valid calendar date');
+
+      const inverted = await executeSearch({
+        query: 'dates',
+        from: '2026-05-10',
+        to: '2026-05-01',
+      });
+      expect(inverted.success).toBe(false);
+      expect(inverted.error).toContain('must be on or before');
+
+      const withTbs = await executeSearch({
+        query: 'dates',
+        from: '2026-01-01',
+        tbs: 'qdr:w',
+      });
+      expect(withTbs.success).toBe(false);
+      expect(withTbs.error).toContain('cannot be combined with --tbs');
+      expect(mockHttpPost).not.toHaveBeenCalled();
+    });
+
+    it('formats paper results nicely in readable output', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          papers: [
+            {
+              url: 'https://arxiv.org/abs/1706.03762',
+              title: 'Attention Is All You Need',
+              primaryId: 'arxiv:1706.03762',
+              authors: ['Ashish Vaswani', 'Noam Shazeer'],
+              publishedAt: '2017-06-12',
+              abstract: 'The dominant sequence transduction models...',
+            },
+          ],
+        })
+      );
+
+      await handleSearchCommand({ query: 'attention', sources: ['papers'] });
+
+      const out = writtenOutput();
+      expect(out).toContain('=== Paper Results ===');
+      expect(out).toContain('Attention Is All You Need');
+      expect(out).toContain('URL: https://arxiv.org/abs/1706.03762');
+      expect(out).toContain('ID: arxiv:1706.03762');
+      expect(out).toContain('Authors: Ashish Vaswani, Noam Shazeer');
+      expect(out).toContain('Date: 2017-06-12');
+    });
+
+    it('outputs deduplicated URLs across web, news, images, and papers with --urls', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          web: [
+            { url: 'https://a.com', title: 'A' },
+            { url: 'https://b.com', title: 'B' },
+          ],
+          news: [
+            { url: 'https://b.com', title: 'Dup B' },
+            { url: 'https://news.com/1', title: 'News 1' },
+          ],
+          images: [
+            {
+              url: 'https://img.com/page',
+              imageUrl: 'https://img.com/pic.png',
+            },
+          ],
+          papers: [
+            { url: 'https://arxiv.org/abs/1234.5678', title: 'Paper 1' },
+          ],
+        })
+      );
+
+      await handleSearchCommand({ query: 'pipe test', urls: true });
+
+      expect(writtenOutput()).toBe(
+        [
+          'https://a.com',
+          'https://b.com',
+          'https://news.com/1',
+          'https://img.com/page',
+          'https://arxiv.org/abs/1234.5678',
+        ].join('\n')
+      );
+    });
+
+    it('outputs source-tagged JSONL records with --jsonl, --select, and --max-chars', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          web: [
+            {
+              url: 'https://example.com',
+              title: 'Web Hit',
+              description: 'A very long description that should be clipped',
+            },
+          ],
+          news: [
+            {
+              url: 'https://news.example.com',
+              title: 'News Hit',
+              snippet: 'Breaking news snippet content',
+            },
+          ],
+          papers: [
+            {
+              url: 'https://arxiv.org/abs/1706.03762',
+              title: 'Paper Hit',
+              abstract: 'Long scientific abstract text',
+            },
+          ],
+          tools: [
+            {
+              provider: 'fred',
+              capability: 'series/observations',
+              description: 'Economic series data',
+            },
+          ],
+        })
+      );
+
+      await handleSearchCommand({
+        query: 'jsonl test',
+        jsonl: true,
+        select: [
+          'source',
+          'title',
+          'url',
+          'description',
+          'snippet',
+          'abstract',
+        ],
+        maxChars: 10,
+      });
+
+      const lines = writtenOutput()
+        .split('\n')
+        .map((l) => JSON.parse(l));
+      expect(lines).toEqual([
+        {
+          source: 'web',
+          title: 'Web Hit',
+          url: 'https://example.com',
+          description: 'A very lon',
+        },
+        {
+          source: 'news',
+          title: 'News Hit',
+          url: 'https://news.example.com',
+          snippet: 'Breaking n',
+        },
+        {
+          source: 'papers',
+          title: 'Paper Hit',
+          url: 'https://arxiv.org/abs/1706.03762',
+          abstract: 'Long scien',
+        },
+        {
+          source: 'alexandria',
+          description: 'Economic s',
+        },
+      ]);
+    });
+
+    it('implies JSON output when --select is provided without --json or --jsonl', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          web: [
+            {
+              url: 'https://example.com',
+              title: 'Example',
+              description: 'Drop me',
+            },
+          ],
+        })
+      );
+
+      await handleSearchCommand({
+        query: 'select implies json',
+        select: ['title', 'url'],
+      });
+
+      const parsed = JSON.parse(writtenOutput());
+      expect(parsed).toEqual({
+        success: true,
+        data: {
+          web: [{ title: 'Example', url: 'https://example.com' }],
+        },
+      });
+    });
+
+    it('forces keyless request without alexandria when --keyless is set even with stored key', async () => {
+      vi.mocked(keylessRequest).mockResolvedValueOnce({
+        success: true,
+        data: { web: [{ url: 'https://example.com', title: 'Keyless Hit' }] },
+      });
+
+      const result = await executeSearch({
+        query: 'keyless test',
+        keyless: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockHttpPost).not.toHaveBeenCalled();
+      expect(keylessRequest).toHaveBeenCalledWith(
+        '/v2/search',
+        expect.objectContaining({
+          query: 'keyless test',
+          sources: [{ type: 'web' }],
+          domainTools: false,
+        })
+      );
+    });
+
+    it('rejects --keyless combined with --api-key, custom --api-url, or alexandria', async () => {
+      const withKey = await executeSearch({
+        query: 'test',
+        keyless: true,
+        apiKey: 'fc-123',
+      });
+      expect(withKey.success).toBe(false);
+      expect(withKey.error).toContain(
+        '--keyless cannot be combined with --api-key'
+      );
+
+      const withCustomUrl = await executeSearch({
+        query: 'test',
+        keyless: true,
+        apiUrl: 'http://localhost:3002',
+      });
+      expect(withCustomUrl.success).toBe(false);
+      expect(withCustomUrl.error).toContain('custom --api-url');
+
+      const withAlexandria = await executeSearch({
+        query: 'test',
+        keyless: true,
+        sources: ['alexandria'],
+      });
+      expect(withAlexandria.success).toBe(false);
+      expect(withAlexandria.error).toContain('Alexandria');
+    });
+
+    it('emits a dry-run preview without making any network call and never exposes API keys', async () => {
+      await handleSearchCommand({
+        query: 'preview query',
+        includeDomains: ['example.com'],
+        from: '2026-01-01',
+        lane: 'instant',
+        dryRun: true,
+      });
+
+      expect(mockHttpPost).not.toHaveBeenCalled();
+      expect(keylessRequest).not.toHaveBeenCalled();
+      const raw = writtenOutput();
+      expect(raw).not.toContain('test-api-key');
+      const preview = JSON.parse(raw);
+      expect(preview).toMatchObject({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/search',
+        auth: 'api-key',
+        body: {
+          query: 'preview query',
+          includeDomains: ['example.com'],
+          date: { from: '2026-01-01' },
+          lane: 'instant',
+        },
+      });
+    });
+
+    it('rejects --urls combined with --json, --jsonl, --pretty, or --select', async () => {
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+        throw new Error('process.exit');
+      }) as any);
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        for (const badOpts of [
+          { query: 'x', urls: true, json: true },
+          { query: 'x', urls: true, jsonl: true },
+          { query: 'x', urls: true, pretty: true },
+          { query: 'x', urls: true, select: ['url'] },
+        ]) {
+          await expect(handleSearchCommand(badOpts)).rejects.toThrow(
+            'process.exit'
+          );
+        }
+        expect(mockHttpPost).not.toHaveBeenCalled();
+      } finally {
+        exitSpy.mockRestore();
+        errSpy.mockRestore();
+      }
+    });
+  });
 });

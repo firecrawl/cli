@@ -9,6 +9,9 @@ type ScrapeTargetOptions = {
   requestId?: string;
   domainTools?: boolean;
   toolDetail?: 'compact' | 'summary' | 'full';
+  stdin?: boolean;
+  keyless?: boolean;
+  anonymous?: boolean;
 };
 
 function isPositionalFormat(value: string): boolean {
@@ -78,6 +81,16 @@ export function resolveScrapeTarget(
     throw new Error('Use positional tool addresses or --alexandria, not both.');
   const addresses = options.alexandria ?? tools;
   if (addresses.length) {
+    if (options.stdin) {
+      throw new Error(
+        '--stdin cannot be combined with Alexandria tool execution.'
+      );
+    }
+    if (options.keyless || options.anonymous) {
+      throw new Error(
+        '--keyless cannot be combined with Alexandria tool execution.'
+      );
+    }
     if (
       urls.length ||
       options.domainTools ||
@@ -93,6 +106,14 @@ export function resolveScrapeTarget(
     };
   }
   if (!urls.length) {
+    if (options.stdin) {
+      if (options.options || options.requestId) {
+        throw new Error(
+          '--options and --request-id require a provider/capability or --alexandria.'
+        );
+      }
+      return { kind: 'url' as const, urls: [], positionalFormats };
+    }
     if (positionalFormats.length) ambiguous(positionalFormats[0]);
     throw new Error(
       'Provide a URL or provider/capability. Browse Alexandria tools with firecrawl list.'

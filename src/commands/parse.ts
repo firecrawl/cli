@@ -11,9 +11,15 @@ import * as path from 'path';
 import type { FormatOption } from 'firecrawl';
 import type { ParseOptions, ParseResult } from '../types/parse';
 import type { ScrapeFormat } from '../types/scrape';
-import { getClient, isKeylessMode, KEYLESS_CLI_HEADERS } from '../utils/client';
+import {
+  getClient,
+  isKeylessMode,
+  KEYLESS_CLI_HEADERS,
+  validateKeylessOverride,
+} from '../utils/client';
 import { getConfig, validateConfig } from '../utils/config';
 import { getCliOrigin } from '../utils/agent-origin';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { handleScrapeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
 import { apiFetch } from '../utils/oauth';
@@ -128,78 +134,100 @@ function buildOptionsPayload(options: ParseOptions): Record<string, unknown> {
   return payload;
 }
 
+function validateParseInput(options: ParseOptions): {
+  filePath: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+} {
+  validateKeylessOverride(options);
+
+  if (options.formats?.includes('network')) {
+    throw new Error('The network format is not supported by firecrawl parse');
+  }
+  if (options.formats?.includes('parse')) {
+    throw new Error('The parse format is not supported by firecrawl parse');
+  }
+
+  const filePath = path.resolve(options.file);
+
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`File not found: ${options.file}`);
+  }
+
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) {
+    throw new Error(`Not a file: ${options.file}`);
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  if (!SUPPORTED_EXTENSIONS.has(ext)) {
+    throw new Error(
+      `Unsupported file type "${ext || '(none)'}". ` +
+        `Supported extensions: ${[...SUPPORTED_EXTENSIONS].join(', ')}`
+    );
+  }
+
+  return {
+    filePath,
+    filename: path.basename(filePath),
+    contentType: CONTENT_TYPE_BY_EXT[ext] ?? 'application/octet-stream',
+    sizeBytes: stat.size,
+  };
+}
+
 /**
  * Execute the parse command by POSTing a multipart upload to /v2/parse.
  */
 export async function executeParse(
   options: ParseOptions
 ): Promise<ParseResult> {
-  if (options.formats?.includes('network')) {
+  let fileInfo: {
+    filePath: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+  };
+  try {
+    fileInfo = validateParseInput(options);
+  } catch (error) {
     return {
       success: false,
-      error: 'The network format is not supported by firecrawl parse',
-    };
-  }
-  if (options.formats?.includes('parse')) {
-    return {
-      success: false,
-      error: 'The parse format is not supported by firecrawl parse',
-    };
-  }
-
-  const filePath = path.resolve(options.file);
-
-  if (!fs.existsSync(filePath)) {
-    return {
-      success: false,
-      error: `File not found: ${options.file}`,
+      error: error instanceof Error ? error.message : 'Unknown error occurred',
     };
   }
 
-  const stat = fs.statSync(filePath);
-  if (!stat.isFile()) {
-    return {
-      success: false,
-      error: `Not a file: ${options.file}`,
-    };
-  }
+  const keyless = isKeylessMode(
+    options.apiKey,
+    options.apiUrl,
+    options.keyless
+  );
 
-  const ext = path.extname(filePath).toLowerCase();
-  if (!SUPPORTED_EXTENSIONS.has(ext)) {
-    return {
-      success: false,
-      error:
-        `Unsupported file type "${ext || '(none)'}". ` +
-        `Supported extensions: ${[...SUPPORTED_EXTENSIONS].join(', ')}`,
-    };
-  }
-
-  // Ensure auth/url is resolved through the same config pipeline scrape uses.
-  if (options.apiKey || options.apiUrl) {
+  // Ensure auth/url is resolved through the same config pipeline scrape uses
+  // (skipped when keyless is forced so stored credentials are ignored).
+  if (!keyless && (options.apiKey || options.apiUrl)) {
     getClient({ apiKey: options.apiKey, apiUrl: options.apiUrl });
   }
 
   const config = getConfig();
-  const apiKey = options.apiKey || config.apiKey;
-  const keyless = isKeylessMode(options.apiKey, options.apiUrl);
+  const apiKey = keyless ? undefined : options.apiKey || config.apiKey;
   if (!keyless) {
     validateConfig(apiKey);
   }
 
-  const apiUrl = (options.apiUrl || config.apiUrl || DEFAULT_API_URL).replace(
-    /\/$/,
-    ''
-  );
+  const apiUrl = (
+    keyless
+      ? DEFAULT_API_URL
+      : options.apiUrl || config.apiUrl || DEFAULT_API_URL
+  ).replace(/\/$/, '');
 
-  const buffer = fs.readFileSync(filePath);
-  const filename = path.basename(filePath);
-  const contentType = CONTENT_TYPE_BY_EXT[ext] ?? 'application/octet-stream';
+  const buffer = fs.readFileSync(fileInfo.filePath);
 
   const form = new FormData();
   form.append(
     'file',
-    new Blob([new Uint8Array(buffer)], { type: contentType }),
-    filename
+    new Blob([new Uint8Array(buffer)], { type: fileInfo.contentType }),
+    fileInfo.filename
   );
   form.append('options', JSON.stringify(buildOptionsPayload(options)));
 
@@ -249,6 +277,47 @@ export async function executeParse(
  * /v2/parse response shape matches /v2/scrape.
  */
 export async function handleParseCommand(options: ParseOptions): Promise<void> {
+  if (options.dryRun) {
+    let fileInfo: {
+      filePath: string;
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+    };
+    try {
+      fileInfo = validateParseInput(options);
+    } catch (error) {
+      console.error(
+        'Error:',
+        error instanceof Error ? error.message : 'Unknown error occurred'
+      );
+      process.exit(1);
+      return;
+    }
+
+    const preview = buildDryRunPreview(
+      'POST',
+      '/v2/parse',
+      {
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        keyless: options.keyless,
+        keylessCapable: true,
+      },
+      {
+        file: {
+          path: options.file,
+          filename: fileInfo.filename,
+          contentType: fileInfo.contentType,
+          sizeBytes: fileInfo.sizeBytes,
+        },
+        options: buildOptionsPayload(options),
+      }
+    );
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
   const result = await executeParse(options);
 
   if (options.query && result.success && result.data?.answer) {

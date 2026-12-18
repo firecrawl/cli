@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   executeScrape,
   handleAllScrapeCommand,
+  handleMultiScrapeCommand,
   handleScrapeCommand,
   resolveScrapeFormats,
 } from '../../commands/scrape';
@@ -977,6 +978,218 @@ describe('executeScrape', () => {
         stderrSpy.mockRestore();
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('JSONL streaming, output shaping, keyless override, and dry-run', () => {
+    it('forces keyless request when keyless is true even if API key is configured', async () => {
+      vi.mocked(isKeylessMode).mockImplementationOnce(
+        (_key, _url, forceKeyless) => Boolean(forceKeyless)
+      );
+      vi.mocked(keylessRequest).mockResolvedValueOnce({
+        data: { markdown: '# Keyless Page' },
+      });
+
+      const result = await executeScrape({
+        url: 'https://example.com',
+        keyless: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual({ markdown: '# Keyless Page' });
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+      expect(keylessRequest).toHaveBeenCalledWith('/v2/scrape', {
+        url: 'https://example.com',
+        formats: ['markdown'],
+        integration: 'cli',
+      });
+    });
+
+    it('rejects keyless override combined with apiKey, custom apiUrl, or domainTools', async () => {
+      const withKey = await executeScrape({
+        url: 'https://example.com',
+        keyless: true,
+        apiKey: 'fc-123',
+      });
+      expect(withKey.success).toBe(false);
+      expect(withKey.error).toContain(
+        '--keyless cannot be combined with --api-key'
+      );
+
+      const withCustomUrl = await executeScrape({
+        url: 'https://example.com',
+        keyless: true,
+        apiUrl: 'http://localhost:3002',
+      });
+      expect(withCustomUrl.success).toBe(false);
+      expect(withCustomUrl.error).toContain('custom --api-url');
+
+      const withDomainTools = await executeScrape({
+        url: 'https://example.com',
+        keyless: true,
+        domainTools: true,
+      });
+      expect(withDomainTools.success).toBe(false);
+      expect(withDomainTools.error).toContain('--domain-tools');
+    });
+
+    it('applies --select and --max-chars on single-URL scrape output (implying JSON for --select)', async () => {
+      mockClient.scrape.mockResolvedValue({
+        markdown: '0123456789abcdef',
+        metadata: {
+          title: 'Example Title',
+          sourceURL: 'https://example.com/very/long/url',
+          statusCode: 200,
+        },
+      });
+
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          select: ['markdown', 'metadata.sourceURL', 'metadata.statusCode'],
+          maxChars: 6,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      const parsed = JSON.parse(chunks.join('').trim());
+      expect(parsed).toEqual({
+        markdown: '012345',
+        metadata: {
+          sourceURL: 'https://example.com/very/long/url',
+          statusCode: 200,
+        },
+      });
+    });
+
+    it('truncates raw text output when --max-chars is set without JSON flags', async () => {
+      mockClient.scrape.mockResolvedValue({
+        markdown: 'Hello World from Firecrawl',
+      });
+
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          maxChars: 5,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(chunks.join('')).toBe('Hello\n');
+    });
+
+    it('streams valid JSONL lines on multi-URL scrape with --jsonl, --select, and --max-chars', async () => {
+      mockClient.scrape
+        .mockResolvedValueOnce({
+          markdown: 'Long markdown body for A',
+          metadata: { statusCode: 200, title: 'Page A' },
+        })
+        .mockRejectedValueOnce(new Error('HTTP 500'));
+
+      const outChunks: string[] = [];
+      const errChunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        outChunks.push(String(chunk));
+        return true;
+      }) as any);
+      const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        errChunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleMultiScrapeCommand(
+          ['https://a.example.com', 'https://b.example.com'],
+          {
+            url: 'https://a.example.com',
+            jsonl: true,
+            select: ['markdown', 'metadata.statusCode'],
+            maxChars: 8,
+          }
+        );
+      } finally {
+        stdoutSpy.mockRestore();
+        stderrSpy.mockRestore();
+      }
+
+      const lines = outChunks
+        .join('')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(lines).toHaveLength(2);
+      const byUrl = Object.fromEntries(lines.map((r) => [r.url, r]));
+      expect(byUrl['https://a.example.com']).toEqual({
+        url: 'https://a.example.com',
+        success: true,
+        data: { markdown: 'Long mar', metadata: { statusCode: 200 } },
+        truncated: true,
+      });
+      expect(byUrl['https://b.example.com']).toEqual({
+        url: 'https://b.example.com',
+        success: false,
+        error: 'HTTP 500',
+      });
+      // Progress diagnostics went to stderr, leaving stdout pure JSONL
+      expect(errChunks.join('')).toContain('Scraping 2 URLs');
+    });
+
+    it('emits dry-run preview without calling the API and never exposes API keys', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleScrapeCommand({
+          url: 'https://example.com',
+          formats: ['markdown', 'links'],
+          dryRun: true,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(mockClient.scrape).not.toHaveBeenCalled();
+      expect(keylessRequest).not.toHaveBeenCalled();
+      const raw = chunks.join('');
+      expect(raw).not.toContain('test-api-key');
+      expect(JSON.parse(raw)).toEqual({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/scrape',
+        auth: 'api-key',
+        body: {
+          url: 'https://example.com',
+          formats: ['markdown', 'links'],
+          integration: 'cli',
+        },
+      });
     });
   });
 });

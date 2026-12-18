@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { executeMap } from '../../commands/map';
+import { executeMap, handleMapCommand } from '../../commands/map';
 import { getClient } from '../../utils/client';
 import { initializeConfig } from '../../utils/config';
 import { setupTest, teardownTest } from '../utils/mock-client';
@@ -384,6 +384,120 @@ describe('executeMap', () => {
         });
         expect(result.data.links[0]).not.toHaveProperty('otherField');
       }
+    });
+  });
+
+  describe('JSONL, --select, and --dry-run', () => {
+    it('outputs one compact JSON link object per line with --jsonl and --select', async () => {
+      mockClient.map.mockResolvedValue({
+        links: [
+          {
+            url: 'https://example.com/a',
+            title: 'Page A',
+            description: 'Desc A',
+          },
+          { url: 'https://example.com/b', title: 'Page B' },
+        ],
+      });
+
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleMapCommand({
+          urlOrJobId: 'https://example.com',
+          jsonl: true,
+          select: ['url', 'title'],
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      const lines = chunks
+        .join('')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        { url: 'https://example.com/a', title: 'Page A' },
+        { url: 'https://example.com/b', title: 'Page B' },
+      ]);
+    });
+
+    it('implies JSON output when --select is passed without --json or --jsonl', async () => {
+      mockClient.map.mockResolvedValue({
+        links: [
+          {
+            url: 'https://example.com/a',
+            title: 'Page A',
+            description: 'Skip me',
+          },
+        ],
+      });
+
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleMapCommand({
+          urlOrJobId: 'https://example.com',
+          select: ['url', 'title'],
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(JSON.parse(chunks.join('').trim())).toEqual({
+        success: true,
+        data: {
+          links: [{ url: 'https://example.com/a', title: 'Page A' }],
+        },
+      });
+    });
+
+    it('emits dry-run preview without calling map API', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleMapCommand({
+          urlOrJobId: 'https://example.com',
+          limit: 25,
+          search: 'docs',
+          dryRun: true,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(mockClient.map).not.toHaveBeenCalled();
+      expect(JSON.parse(chunks.join('').trim())).toEqual({
+        dryRun: true,
+        method: 'POST',
+        url: 'https://api.firecrawl.dev/v2/map',
+        auth: 'api-key',
+        body: {
+          url: 'https://example.com',
+          integration: 'cli',
+          limit: 25,
+          search: 'docs',
+        },
+      });
     });
   });
 });

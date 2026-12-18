@@ -23,6 +23,7 @@ import type {
 } from 'firecrawl';
 import { getClient } from '../utils/client';
 import { isUsingOAuthLogin } from '../utils/config';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { isJobId } from '../utils/job';
 import { writeOutput } from '../utils/output';
 import { createSpinner } from '../utils/spinner';
@@ -271,6 +272,77 @@ async function checkAgentStatus(
   }
 }
 
+function buildAgentStartParams(options: AgentOptions): {
+  prompt: string;
+  urls?: string[];
+  schema?: Record<string, unknown>;
+  model?: AgentModel;
+  effort?: AgentEffort;
+  threadId?: string;
+  mode?: AgentMode;
+  maxCredits?: number;
+  pollInterval?: number;
+  timeout?: number;
+  webhook?: string | AgentWebhookConfig;
+  exchange?: AgentExchangeOptions;
+  integration?: string;
+} {
+  let schema: Record<string, unknown> | undefined = options.schema as
+    Record<string, unknown> | undefined;
+  if (options.schemaFile) {
+    schema = loadSchemaFromFile(options.schemaFile);
+  }
+
+  const agentParams: {
+    prompt: string;
+    urls?: string[];
+    schema?: Record<string, unknown>;
+    model?: AgentModel;
+    effort?: AgentEffort;
+    threadId?: string;
+    mode?: AgentMode;
+    maxCredits?: number;
+    pollInterval?: number;
+    timeout?: number;
+    webhook?: string | AgentWebhookConfig;
+    exchange?: AgentExchangeOptions;
+    integration?: string;
+  } = {
+    prompt: options.prompt,
+    integration: 'cli',
+  };
+
+  if (options.urls && options.urls.length > 0) {
+    agentParams.urls = options.urls;
+  }
+  if (schema) {
+    agentParams.schema = schema;
+  }
+  if (options.model) {
+    agentParams.model = options.model;
+  }
+  if (options.effort) {
+    agentParams.effort = options.effort;
+  }
+  if (options.threadId) {
+    agentParams.threadId = options.threadId;
+  }
+  if (options.mode) {
+    agentParams.mode = options.mode;
+  }
+  if (options.maxCredits !== undefined) {
+    agentParams.maxCredits = options.maxCredits;
+  }
+  if (options.webhook) {
+    agentParams.webhook = options.webhook;
+  }
+  if (options.exchange) {
+    agentParams.exchange = options.exchange;
+  }
+
+  return agentParams;
+}
+
 /**
  * Execute agent command
  */
@@ -304,60 +376,8 @@ export async function executeAgent(
       return await checkAgentStatus(prompt, options);
     }
 
-    // Load schema from file if specified
-    let schema: Record<string, unknown> | undefined = options.schema as
-      Record<string, unknown> | undefined;
-    if (options.schemaFile) {
-      schema = loadSchemaFromFile(options.schemaFile);
-    }
-
     // Build agent options
-    const agentParams: {
-      prompt: string;
-      urls?: string[];
-      schema?: Record<string, unknown>;
-      model?: AgentModel;
-      effort?: AgentEffort;
-      threadId?: string;
-      mode?: AgentMode;
-      maxCredits?: number;
-      pollInterval?: number;
-      timeout?: number;
-      webhook?: string | AgentWebhookConfig;
-      exchange?: AgentExchangeOptions;
-      integration?: string;
-    } = {
-      prompt,
-      integration: 'cli',
-    };
-
-    if (options.urls && options.urls.length > 0) {
-      agentParams.urls = options.urls;
-    }
-    if (schema) {
-      agentParams.schema = schema;
-    }
-    if (options.model) {
-      agentParams.model = options.model;
-    }
-    if (options.effort) {
-      agentParams.effort = options.effort;
-    }
-    if (options.threadId) {
-      agentParams.threadId = options.threadId;
-    }
-    if (options.mode) {
-      agentParams.mode = options.mode;
-    }
-    if (options.maxCredits !== undefined) {
-      agentParams.maxCredits = options.maxCredits;
-    }
-    if (options.webhook) {
-      agentParams.webhook = options.webhook;
-    }
-    if (options.exchange) {
-      agentParams.exchange = options.exchange;
-    }
+    const agentParams = buildAgentStartParams(options);
 
     // If wait mode, use polling with spinner
     if (wait) {
@@ -814,6 +834,46 @@ function writeAgentStatusOutput(
  * Handle agent command output
  */
 export async function handleAgentCommand(options: AgentOptions): Promise<void> {
+  if (options.dryRun) {
+    const ctx = {
+      apiKey: options.apiKey,
+      apiUrl: options.apiUrl,
+    };
+
+    if (options.cancel) {
+      const preview = buildDryRunPreview(
+        'DELETE',
+        `/v2/agent/${encodeURIComponent(options.prompt)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    if (options.status || isJobId(options.prompt)) {
+      const preview = buildDryRunPreview(
+        'GET',
+        `/v2/agent/${encodeURIComponent(options.prompt)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    let agentParams: ReturnType<typeof buildAgentStartParams>;
+    try {
+      agentParams = buildAgentStartParams(options);
+    } catch (error) {
+      console.error('Error:', extractErrorMessage(error));
+      process.exit(1);
+      return;
+    }
+
+    const preview = buildDryRunPreview('POST', '/v2/agent', ctx, agentParams);
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
   const result = await executeAgent(options);
 
   if (!result.success) {

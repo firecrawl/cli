@@ -762,4 +762,69 @@ describe('executeCrawl', () => {
       expect(result.error).toBe('Unknown error occurred');
     });
   });
+
+  describe('dry-run preview', () => {
+    const jobId = '550e8400-e29b-41d4-a716-446655440000';
+
+    it('previews start, status, and cancel crawl requests without calling API', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleCrawlCommand({
+          urlOrJobId: 'https://example.com',
+          limit: 20,
+          maxDepth: 2,
+          delay: 1500,
+          dryRun: true,
+        });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'POST',
+          url: 'https://api.firecrawl.dev/v2/crawl',
+          auth: 'api-key',
+          body: {
+            url: 'https://example.com',
+            integration: 'cli',
+            limit: 20,
+            maxDiscoveryDepth: 2,
+            delay: 1.5,
+          },
+        });
+
+        chunks.length = 0;
+        await handleCrawlCommand({ urlOrJobId: jobId, dryRun: true });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'GET',
+          url: `https://api.firecrawl.dev/v2/crawl/${jobId}`,
+          auth: 'api-key',
+        });
+
+        chunks.length = 0;
+        await handleCrawlCommand({
+          urlOrJobId: jobId,
+          cancel: true,
+          dryRun: true,
+        });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'DELETE',
+          url: `https://api.firecrawl.dev/v2/crawl/${jobId}`,
+          auth: 'api-key',
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(getClient).not.toHaveBeenCalled();
+      expect(mockClient.startCrawl).not.toHaveBeenCalled();
+      expect(mockClient.getCrawlStatus).not.toHaveBeenCalled();
+    });
+  });
 });
