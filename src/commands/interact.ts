@@ -3,7 +3,12 @@
  * Execute AI prompts or code against a scraped page in a live browser session
  */
 
-import { getClient, isKeylessMode, KEYLESS_CLI_HEADERS } from '../utils/client';
+import {
+  getClient,
+  isKeylessMode,
+  KEYLESS_CLI_HEADERS,
+  validateKeylessOverride,
+} from '../utils/client';
 import { getCliOrigin } from '../utils/agent-origin';
 import { getConfig, validateConfig } from '../utils/config';
 import {
@@ -24,6 +29,7 @@ export interface InteractExecuteOptions {
   timeout?: number;
   apiKey?: string;
   apiUrl?: string;
+  keyless?: boolean;
   output?: string;
   json?: boolean;
 }
@@ -32,24 +38,36 @@ export interface InteractStopOptions {
   scrapeId?: string;
   apiKey?: string;
   apiUrl?: string;
+  keyless?: boolean;
   output?: string;
   json?: boolean;
 }
 
-function resolveApiConfig(options: { apiKey?: string; apiUrl?: string }) {
-  if (options.apiKey || options.apiUrl) {
+function resolveApiConfig(options: {
+  apiKey?: string;
+  apiUrl?: string;
+  keyless?: boolean;
+}) {
+  validateKeylessOverride(options);
+  const keyless = isKeylessMode(
+    options.apiKey,
+    options.apiUrl,
+    options.keyless
+  );
+  if (!keyless && (options.apiKey || options.apiUrl)) {
     getClient({ apiKey: options.apiKey, apiUrl: options.apiUrl });
   }
   const config = getConfig();
-  const apiKey = options.apiKey || config.apiKey;
+  const apiKey = keyless ? undefined : options.apiKey || config.apiKey;
   // Keyless free tier: interact works without an API key against the cloud
   // (rate-limited per IP). The API only grants this when NO Authorization
   // header is sent, so skip validation and omit the header below.
-  const keyless = isKeylessMode(options.apiKey, options.apiUrl);
   if (!keyless) {
     validateConfig(apiKey);
   }
-  const apiUrl = options.apiUrl || config.apiUrl || 'https://api.firecrawl.dev';
+  const apiUrl = keyless
+    ? 'https://api.firecrawl.dev'
+    : options.apiUrl || config.apiUrl || 'https://api.firecrawl.dev';
   return { apiKey, apiUrl: apiUrl.replace(/\/$/, ''), keyless };
 }
 
@@ -250,17 +268,21 @@ function resolveAuthenticatedApiConfig(options: {
   apiKey?: string;
   apiUrl?: string;
 }) {
-  if (options.apiKey || options.apiUrl) {
-    getClient({ apiKey: options.apiKey, apiUrl: options.apiUrl });
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (options.apiKey || normalizedApiUrl) {
+    getClient({ apiKey: options.apiKey, apiUrl: normalizedApiUrl });
   }
   const config = getConfig();
   const apiKey = options.apiKey || config.apiKey;
-  validateConfig(apiKey);
   const apiUrl = (
-    options.apiUrl ||
+    normalizedApiUrl ||
     config.apiUrl ||
     'https://api.firecrawl.dev'
-  ).replace(/\/+$/, '');
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  validateConfig(apiKey);
   return { apiKey, apiUrl };
 }
 

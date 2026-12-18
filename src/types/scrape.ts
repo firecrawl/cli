@@ -55,6 +55,20 @@ export interface ScrapeOptions {
   pretty?: boolean;
   /** Force JSON output */
   json?: boolean;
+  /** Output one compact JSON record per line (NDJSON) */
+  jsonl?: boolean;
+  /** Read newline-separated URLs from stdin */
+  stdin?: boolean;
+  /** Dot-path fields to project from JSON/JSONL output */
+  select?: string[];
+  /** Truncate text content to at most this many characters */
+  maxChars?: number;
+  /** Force keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY */
+  keyless?: boolean;
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
+  /** Internal: skip writing the shared interact session file during multi-URL runs */
+  skipInteractSession?: boolean;
   /** Show request timing and other useful information */
   timing?: boolean;
   /** Maximum age of cached content in milliseconds (API-level caching) */

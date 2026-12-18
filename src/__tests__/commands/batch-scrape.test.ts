@@ -5,10 +5,13 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   collectBatchScrapeUrls,
+  collectBatchScrapeUrlsAsync,
   executeBatchScrape,
+  handleBatchScrapeCommand,
 } from '../../commands/batch-scrape';
 import { getClient } from '../../utils/client';
 import { initializeConfig } from '../../utils/config';
@@ -575,6 +578,111 @@ describe('executeBatchScrape', () => {
         { type: 'parse', rules: { price: '.price' } },
         { type: 'links', includeText: true },
       ]);
+    });
+  });
+
+  describe('stdin and --urls-file - support', () => {
+    it('reads newline-separated URLs from stdin ignoring blanks and comments', async () => {
+      const stream = Readable.from([
+        '# comment\nhttps://a.example.com\n\n  b.example.com  \nhttps://a.example.com\n',
+      ]);
+      const urls = await collectBatchScrapeUrlsAsync(
+        ['https://pos.example.com'],
+        {
+          stdin: true,
+          stdinStream: stream,
+        }
+      );
+      expect(urls).toEqual([
+        'https://pos.example.com',
+        'https://a.example.com',
+        'https://b.example.com',
+      ]);
+    });
+
+    it('reads from stdin when --urls-file - is passed', async () => {
+      const stream = Readable.from(['example.com\nhttps://example.org/docs\n']);
+      const urls = await collectBatchScrapeUrlsAsync([], {
+        urlsFile: '-',
+        stdinStream: stream,
+      });
+      expect(urls).toEqual(['https://example.com', 'https://example.org/docs']);
+    });
+  });
+
+  describe('dry-run preview', () => {
+    it('previews start, status, and cancel batch-scrape requests without calling the API', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleBatchScrapeCommand({
+          urls: URLS,
+          format: 'markdown,links',
+          maxConcurrency: 4,
+          dryRun: true,
+        });
+        const startPreview = JSON.parse(chunks.join('').trim());
+        expect(startPreview).toEqual({
+          dryRun: true,
+          method: 'POST',
+          url: 'https://api.firecrawl.dev/v2/batch/scrape',
+          auth: 'api-key',
+          body: {
+            urls: URLS,
+            formats: ['markdown', 'links'],
+            integration: 'cli',
+            maxConcurrency: 4,
+          },
+        });
+
+        chunks.length = 0;
+        await handleBatchScrapeCommand({ jobId: JOB_ID, dryRun: true });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'GET',
+          url: `https://api.firecrawl.dev/v2/batch/scrape/${JOB_ID}`,
+          auth: 'api-key',
+        });
+
+        chunks.length = 0;
+        await handleBatchScrapeCommand({
+          jobId: JOB_ID,
+          cancel: true,
+          dryRun: true,
+        });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'DELETE',
+          url: `https://api.firecrawl.dev/v2/batch/scrape/${JOB_ID}`,
+          auth: 'api-key',
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(mockClient.startBatchScrape).not.toHaveBeenCalled();
+      expect(mockClient.getBatchScrapeStatus).not.toHaveBeenCalled();
+      expect(mockClient.cancelBatchScrape).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-URL lines on stdin while still allowing positional localhost inputs', async () => {
+      const badStream = Readable.from([
+        'https://valid.example.com\nnot a valid url\n',
+      ]);
+      await expect(
+        collectBatchScrapeUrlsAsync([], { stdin: true, stdinStream: badStream })
+      ).rejects.toThrow('Invalid URL on stdin: not a valid url');
+
+      const positional = await collectBatchScrapeUrlsAsync(['localhost:3000'], {
+        stdin: false,
+      });
+      expect(positional).toEqual(['https://localhost:3000']);
     });
   });
 });

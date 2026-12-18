@@ -53,6 +53,10 @@ export interface BatchScrapeCommandOptions {
   maxConcurrency?: number;
   /** Skip invalid URLs instead of failing the whole job */
   ignoreInvalidUrls?: boolean;
+  /** Read newline-separated URLs from stdin */
+  stdin?: boolean;
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
 }
 
 export interface BatchScrapeResult {

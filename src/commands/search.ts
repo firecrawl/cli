@@ -2,7 +2,6 @@
  * Search command implementation
  */
 
-import type { FormatOption } from 'firecrawl';
 import type {
   SearchOptions,
   SearchResult,
@@ -10,16 +9,32 @@ import type {
   WebSearchResult,
   ImageSearchResult,
   NewsSearchResult,
+  PaperSearchResult,
   DeveloperSearchResult,
+  SearchSource,
 } from '../types/search';
-import type { SearchSource } from '../types/search';
-import { getClient, isKeylessMode, keylessRequest } from '../utils/client';
-import { getApiKey } from '../utils/config';
+import {
+  getClient,
+  isKeylessMode,
+  keylessRequest,
+  validateKeylessOverride,
+} from '../utils/client';
+import { getApiKey, isCustomApiUrl } from '../utils/config';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { writeOutput } from '../utils/output';
+import { selectFields, truncateChars } from '../utils/transform';
 import { withoutToolPrice } from '../utils/alexandria-prices';
 import { apiFailure, requireAlexandriaKey } from './alexandria';
 
 const DEFAULT_SEARCH_LIMIT = 5;
+
+export const VALID_SEARCH_SOURCES: readonly SearchSource[] = [
+  'web',
+  'images',
+  'news',
+  'papers',
+  'alexandria',
+];
 
 const DISCOVERY_REFUSALS = [
   'Provider discovery requires access and does not support zero data retention.',
@@ -28,115 +43,335 @@ const DISCOVERY_REFUSALS = [
 ];
 
 /**
+ * Matches backend `searchDomainSchema`: valid lowercase hostname without protocol or path.
+ */
+const SEARCH_DOMAIN_RE =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * Validate an ISO calendar date string (YYYY-MM-DD), rejecting impossible dates like 2026-02-30
+ * or years before 1000 (matching backend `isValidIsoCalendarDate`).
+ */
+export function validateIsoDate(value: string, flagName: string): string {
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    throw new Error(
+      `${flagName} must be a valid YYYY-MM-DD date (got "${value}")`
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    year < 1000 ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new Error(`${flagName} is not a valid calendar date: "${value}"`);
+  }
+  return trimmed;
+}
+
+function normalizeAndValidateDomain(domain: string, flagName: string): string {
+  const normalized = domain.trim().toLowerCase();
+  if (!SEARCH_DOMAIN_RE.test(normalized)) {
+    throw new Error(
+      `${flagName} contains invalid domain "${domain}": must be a valid hostname without protocol or path`
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Normalize and validate domain filters against the backend hostname schema,
+ * and reject exact overlaps between includeDomains and excludeDomains.
+ */
+export function validateDomainFilters(
+  includeDomains?: string[],
+  excludeDomains?: string[]
+): {
+  includeDomains?: string[];
+  excludeDomains?: string[];
+} {
+  const normalizedInclude = includeDomains?.length
+    ? includeDomains.map((d) =>
+        normalizeAndValidateDomain(d, '--include-domains')
+      )
+    : undefined;
+  const normalizedExclude = excludeDomains?.length
+    ? excludeDomains.map((d) =>
+        normalizeAndValidateDomain(d, '--exclude-domains')
+      )
+    : undefined;
+
+  if (normalizedInclude && normalizedExclude) {
+    const included = new Set(normalizedInclude);
+    const overlaps: string[] = [];
+    for (const domain of normalizedExclude) {
+      if (included.has(domain) && !overlaps.includes(domain)) {
+        overlaps.push(domain);
+      }
+    }
+
+    if (overlaps.length > 0) {
+      throw new Error(
+        `--include-domains and --exclude-domains cannot overlap: ${overlaps.join(', ')}`
+      );
+    }
+  }
+
+  return {
+    includeDomains: normalizedInclude,
+    excludeDomains: normalizedExclude,
+  };
+}
+
+/**
+ * Validate local CLI and API search options before executing or previewing.
+ */
+export function validateSearchOptions(options: SearchOptions): void {
+  validateKeylessOverride(options);
+
+  if (
+    options.keyless &&
+    (options.domainTools || options.sources?.includes('alexandria'))
+  ) {
+    throw new Error(
+      '--keyless cannot be combined with Alexandria tools or --domain-tools'
+    );
+  }
+
+  if (options.urls && (options.json || options.jsonl)) {
+    throw new Error('--urls cannot be combined with --json or --jsonl');
+  }
+  if (options.urls && options.pretty) {
+    throw new Error('--urls cannot be combined with --pretty');
+  }
+  if (options.urls && options.select && options.select.length > 0) {
+    throw new Error('--urls cannot be combined with --select');
+  }
+  if (options.json && options.jsonl) {
+    throw new Error('Use either --json or --jsonl, not both');
+  }
+  if (options.jsonl && options.pretty) {
+    throw new Error('--jsonl cannot be combined with --pretty');
+  }
+
+  if (
+    options.maxChars !== undefined &&
+    (!Number.isSafeInteger(options.maxChars) || options.maxChars < 1)
+  ) {
+    throw new Error('--max-chars must be a positive integer (>= 1)');
+  }
+
+  if (options.sources) {
+    for (const source of options.sources) {
+      if (!VALID_SEARCH_SOURCES.includes(source)) {
+        throw new Error(
+          `Invalid source "${source}". Valid sources: ${VALID_SEARCH_SOURCES.join(', ')}`
+        );
+      }
+    }
+  }
+
+  if (
+    options.lane !== undefined &&
+    !['instant', 'ultra'].includes(options.lane)
+  ) {
+    throw new Error(
+      `Invalid --lane "${options.lane}". Valid lanes: instant, ultra`
+    );
+  }
+
+  if (options.lane === 'instant' && options.enrichment === true) {
+    throw new Error('--lane instant cannot be combined with --enrichment');
+  }
+  if (options.lane === 'ultra' && options.enrichment === false) {
+    throw new Error('--lane ultra cannot be combined with --no-enrichment');
+  }
+
+  if (options.tbs && (options.from || options.to)) {
+    throw new Error('--from/--to cannot be combined with --tbs');
+  }
+
+  const from = options.from
+    ? validateIsoDate(options.from, '--from')
+    : undefined;
+  const to = options.to ? validateIsoDate(options.to, '--to') : undefined;
+  if (from && to && from > to) {
+    throw new Error(`--from (${from}) must be on or before --to (${to})`);
+  }
+
+  validateDomainFilters(options.includeDomains, options.excludeDomains);
+}
+
+/**
+ * Build the /v2/search request body from validated SearchOptions.
+ */
+export function buildSearchRequestBody(options: SearchOptions): {
+  searchBody: Record<string, any>;
+  requestedSources: SearchSource[];
+  addsAlexandria: boolean;
+  keyless: boolean;
+} {
+  validateSearchOptions(options);
+  const { includeDomains, excludeDomains } = validateDomainFilters(
+    options.includeDomains,
+    options.excludeDomains
+  );
+
+  const keyless = isKeylessMode(
+    options.apiKey,
+    options.apiUrl,
+    options.keyless
+  );
+
+  // Build search options for the SDK / HTTP request
+  const searchParams: Record<string, any> = {
+    limit: options.limit ?? DEFAULT_SEARCH_LIMIT,
+    integration: 'cli',
+  };
+  searchParams.toolDetail = options.toolDetail ?? 'compact';
+
+  // Authenticated searches always include Alexandria, keeping the requested sources.
+  // Forced keyless mode bypasses stored credentials and never adds Alexandria.
+  const requestedSources: SearchSource[] = options.sources?.length
+    ? [...new Set(options.sources)]
+    : ['web'];
+  const addsAlexandria =
+    !keyless &&
+    !!getApiKey(options.apiKey) &&
+    !requestedSources.includes('alexandria');
+  const sources: SearchSource[] = addsAlexandria
+    ? [...requestedSources, 'alexandria']
+    : requestedSources;
+  searchParams.sources = sources.map((source) => ({ type: source }));
+  searchParams.domainTools =
+    options.domainTools ??
+    (sources.includes('alexandria') &&
+      sources.some((source) => source !== 'alexandria'));
+
+  if (options.highlights !== undefined) {
+    searchParams.highlights = options.highlights;
+  }
+
+  if (options.enrichment !== undefined) {
+    searchParams.enrichment = options.enrichment;
+  }
+
+  if (options.lane !== undefined) {
+    searchParams.lane = options.lane;
+  }
+
+  if (includeDomains && includeDomains.length > 0) {
+    searchParams.includeDomains = includeDomains;
+  }
+
+  if (excludeDomains && excludeDomains.length > 0) {
+    searchParams.excludeDomains = excludeDomains;
+  }
+
+  if (options.from || options.to) {
+    const dateRange: { from?: string; to?: string } = {};
+    if (options.from) {
+      dateRange.from = validateIsoDate(options.from, '--from');
+    }
+    if (options.to) {
+      dateRange.to = validateIsoDate(options.to, '--to');
+    }
+    searchParams.date = dateRange;
+  }
+
+  // Add categories if specified
+  if (options.categories && options.categories.length > 0) {
+    searchParams.categories = options.categories.map((category) => ({
+      type: category,
+    }));
+  }
+
+  // Add time-based search parameter
+  if (options.tbs) {
+    searchParams.tbs = options.tbs;
+  }
+
+  // Add location parameter
+  if (options.location) {
+    searchParams.location = options.location;
+  }
+
+  // Add country parameter
+  if (options.country) {
+    searchParams.country = options.country;
+  }
+
+  // Add timeout parameter
+  if (options.timeout !== undefined) {
+    searchParams.timeout = options.timeout;
+  }
+
+  // Add ignoreInvalidURLs parameter
+  if (options.ignoreInvalidUrls !== undefined) {
+    searchParams.ignoreInvalidURLs = options.ignoreInvalidUrls;
+  }
+
+  // Add scrape options if scraping is enabled
+  if (options.scrape) {
+    const scrapeOptions: Record<string, any> = {};
+
+    // Add formats
+    if (options.scrapeFormats && options.scrapeFormats.length > 0) {
+      scrapeOptions.formats = options.scrapeFormats.map((format) => ({
+        type: format,
+      }));
+    } else {
+      // Default to markdown if scraping is enabled but no formats specified
+      scrapeOptions.formats = [{ type: 'markdown' }];
+    }
+
+    // Add onlyMainContent if specified
+    if (options.onlyMainContent !== undefined) {
+      scrapeOptions.onlyMainContent = options.onlyMainContent;
+    }
+
+    searchParams.scrapeOptions = scrapeOptions;
+  }
+
+  const searchBody = {
+    query: options.query,
+    ...searchParams,
+  };
+
+  return { searchBody, requestedSources, addsAlexandria, keyless };
+}
+
+/**
  * Execute search command
  */
 export async function executeSearch(
   options: SearchOptions
 ): Promise<SearchResult> {
   try {
-    if (options.domainTools || options.sources?.includes('alexandria'))
+    const { searchBody, requestedSources, addsAlexandria, keyless } =
+      buildSearchRequestBody(options);
+
+    if (options.domainTools || options.sources?.includes('alexandria')) {
       requireAlexandriaKey(options.apiKey);
-    // Build search options for the SDK
-    const searchParams: Record<string, any> = {
-      limit: options.limit ?? DEFAULT_SEARCH_LIMIT,
-      integration: 'cli',
-    };
-    searchParams.toolDetail = options.toolDetail ?? 'compact';
-
-    // Authenticated searches always include Alexandria, keeping the requested sources.
-    const requestedSources: SearchSource[] = options.sources?.length
-      ? [...new Set(options.sources)]
-      : ['web'];
-    const addsAlexandria =
-      !!getApiKey(options.apiKey) && !requestedSources.includes('alexandria');
-    const sources: SearchSource[] = addsAlexandria
-      ? [...requestedSources, 'alexandria']
-      : requestedSources;
-    searchParams.sources = sources.map((source) => ({ type: source }));
-    searchParams.domainTools =
-      options.domainTools ??
-      (sources.includes('alexandria') &&
-        sources.some((source) => source !== 'alexandria'));
-
-    if (options.highlights !== undefined) {
-      searchParams.highlights = options.highlights;
     }
-
-    if (options.enrichment !== undefined) {
-      searchParams.enrichment = options.enrichment;
-    }
-
-    // Add categories if specified
-    if (options.categories && options.categories.length > 0) {
-      searchParams.categories = options.categories.map((category) => ({
-        type: category,
-      }));
-    }
-
-    // Add time-based search parameter
-    if (options.tbs) {
-      searchParams.tbs = options.tbs;
-    }
-
-    // Add location parameter
-    if (options.location) {
-      searchParams.location = options.location;
-    }
-
-    // Add country parameter
-    if (options.country) {
-      searchParams.country = options.country;
-    }
-
-    // Add timeout parameter
-    if (options.timeout !== undefined) {
-      searchParams.timeout = options.timeout;
-    }
-
-    // Add ignoreInvalidURLs parameter
-    if (options.ignoreInvalidUrls !== undefined) {
-      searchParams.ignoreInvalidURLs = options.ignoreInvalidUrls;
-    }
-
-    // Add scrape options if scraping is enabled
-    if (options.scrape) {
-      const scrapeOptions: Record<string, any> = {};
-
-      // Add formats
-      if (options.scrapeFormats && options.scrapeFormats.length > 0) {
-        scrapeOptions.formats = options.scrapeFormats.map((format) => ({
-          type: format,
-        }));
-      } else {
-        // Default to markdown if scraping is enabled but no formats specified
-        scrapeOptions.formats = [{ type: 'markdown' }];
-      }
-
-      // Add onlyMainContent if specified
-      if (options.onlyMainContent !== undefined) {
-        scrapeOptions.onlyMainContent = options.onlyMainContent;
-      }
-
-      searchParams.scrapeOptions = scrapeOptions;
-    }
-
-    const searchBody = {
-      query: options.query,
-      ...searchParams,
-    };
 
     // Call /v2/search through the SDK's HTTP layer (auth + retries) instead
     // of `app.search()` so we keep the full response envelope. The high-level
     // `search()` helper drops `id` and `creditsUsed`, which breaks the
     // `firecrawl search-feedback <id>` workflow that consumers rely on.
     let envelope: Record<string, any>;
-    if (isKeylessMode(options.apiKey, options.apiUrl)) {
+    if (keyless) {
       // Keyless free tier: header-less request. The API identifies the CLI via
       // the `integration: 'cli'` field already in searchParams.
-      envelope = (await keylessRequest('/v2/search', searchBody)) as Record<
-        string,
-        any
-      >;
+      envelope = (await (options.keyless && isCustomApiUrl()
+        ? keylessRequest('/v2/search', searchBody, { forceCloudUrl: true })
+        : keylessRequest('/v2/search', searchBody))) as Record<string, any>;
     } else {
       const app = getClient({ apiKey: options.apiKey, apiUrl: options.apiUrl });
       const post = (body: Record<string, unknown>) =>
@@ -163,6 +398,7 @@ export async function executeSearch(
     if (payload.web) data.web = payload.web as WebSearchResult[];
     if (payload.images) data.images = payload.images as ImageSearchResult[];
     if (payload.news) data.news = payload.news as NewsSearchResult[];
+    if (payload.papers) data.papers = payload.papers as PaperSearchResult[];
     // The `developer` category is an extra arm rather than a filter on the web
     // results, so the API returns its hits in their own group.
     if (payload.developer)
@@ -181,13 +417,103 @@ export async function executeSearch(
     return {
       success: false,
       error:
-        options.domainTools || options.sources?.includes('alexandria')
+        !options.keyless &&
+        (options.domainTools || options.sources?.includes('alexandria'))
           ? JSON.stringify(apiFailure(error))
           : error instanceof Error
             ? error.message
             : 'Unknown error occurred',
     };
   }
+}
+
+/**
+ * Collect deduplicated result URLs across web, developer, news, images, and papers.
+ */
+export function collectSearchUrls(data: SearchResultData): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const push = (url: string | undefined) => {
+    if (typeof url === 'string' && url.trim().length > 0 && !seen.has(url)) {
+      seen.add(url);
+      urls.push(url);
+    }
+  };
+
+  for (const item of data.web ?? []) push(item.url);
+  for (const item of data.developer ?? []) push(item.url);
+  for (const item of data.news ?? []) push(item.url);
+  for (const item of data.images ?? []) push(item.url || item.imageUrl);
+  for (const item of data.papers ?? []) push(item.url);
+
+  return urls;
+}
+
+/**
+ * Flatten search results into source-tagged records for --jsonl output.
+ */
+export function collectSearchJsonlRecords(
+  data: SearchResultData,
+  options: { select?: string[]; maxChars?: number } = {}
+): unknown[] {
+  const records: Record<string, unknown>[] = [];
+
+  for (const item of data.web ?? []) records.push({ source: 'web', ...item });
+  for (const item of data.developer ?? [])
+    records.push({ source: 'developer', ...item });
+  for (const item of data.news ?? []) records.push({ source: 'news', ...item });
+  for (const item of data.images ?? [])
+    records.push({ source: 'images', ...item });
+  for (const item of data.papers ?? [])
+    records.push({ source: 'papers', ...item });
+  for (const item of data.tools ?? [])
+    records.push({ source: 'alexandria', ...item });
+  for (const item of data.additionalResults ?? [])
+    records.push({ source: 'additionalResults', ...item });
+
+  return records.map((record) => {
+    let shaped: unknown = record;
+    if (options.select && options.select.length > 0) {
+      shaped = selectFields(shaped, options.select);
+    }
+    if (options.maxChars !== undefined) {
+      shaped = truncateChars(shaped, options.maxChars).value;
+    }
+    return shaped;
+  });
+}
+
+function shapeSearchData(
+  data: SearchResultData,
+  options: { select?: string[]; maxChars?: number }
+): Record<string, unknown> {
+  const shaped: Record<string, unknown> = { ...data };
+
+  if (options.select && options.select.length > 0) {
+    for (const key of [
+      'web',
+      'developer',
+      'news',
+      'images',
+      'papers',
+      'tools',
+      'additionalResults',
+    ] as const) {
+      const group = data[key];
+      if (Array.isArray(group)) {
+        shaped[key] = selectFields(group, options.select);
+      }
+    }
+  }
+
+  if (options.maxChars !== undefined) {
+    return truncateChars(shaped, options.maxChars).value as Record<
+      string,
+      unknown
+    >;
+  }
+
+  return shaped;
 }
 
 /**
@@ -216,9 +542,11 @@ function formatSearchReadable(
     // Label the web group whenever another group follows it, so the reader can
     // tell the groups apart.
     const hasDeveloperResults = !!data.developer && data.developer.length > 0;
+    const hasPaperResults = !!data.papers && data.papers.length > 0;
     if (
       (options.sources && options.sources.length > 1) ||
       hasDeveloperResults ||
+      hasPaperResults ||
       !!data.tools?.length ||
       !!data.additionalResults?.length
     ) {
@@ -318,6 +646,49 @@ function formatSearchReadable(
     }
   }
 
+  // Format paper results
+  if (data.papers && data.papers.length > 0) {
+    if (lines.length > 0) {
+      lines.push('');
+    }
+    lines.push('=== Paper Results ===');
+    lines.push('');
+
+    for (const result of data.papers) {
+      lines.push(`${result.title || 'Untitled'}`);
+      if (result.url) {
+        lines.push(`  URL: ${result.url}`);
+      }
+      const paperId = result.primaryId || result.paperId;
+      if (paperId) {
+        lines.push(`  ID: ${paperId}`);
+      }
+      if (Array.isArray(result.authors) && result.authors.length > 0) {
+        lines.push(`  Authors: ${result.authors.join(', ')}`);
+      } else if (
+        typeof result.authors === 'string' &&
+        result.authors.trim().length > 0
+      ) {
+        lines.push(`  Authors: ${result.authors.trim()}`);
+      }
+      const published =
+        result.createdDate ||
+        result.updateDate ||
+        result.publishedAt ||
+        result.date;
+      if (published) {
+        lines.push(`  Date: ${published}`);
+      } else if (result.year !== undefined) {
+        lines.push(`  Year: ${result.year}`);
+      }
+      const summary = result.abstract || result.snippet || result.description;
+      if (summary) {
+        lines.push(`  ${clipPassage(summary)}`);
+      }
+      lines.push('');
+    }
+  }
+
   if (data.additionalResults && data.additionalResults.length > 0) {
     if (lines.length > 0) {
       lines.push('');
@@ -395,6 +766,45 @@ function formatSearchReadable(
 export async function handleSearchCommand(
   options: SearchOptions
 ): Promise<void> {
+  if (options.dryRun) {
+    let searchBody: Record<string, any>;
+    try {
+      searchBody = buildSearchRequestBody(options).searchBody;
+    } catch (error) {
+      console.error(
+        'Error:',
+        error instanceof Error ? error.message : 'Unknown error occurred'
+      );
+      process.exit(1);
+    }
+
+    const preview = buildDryRunPreview(
+      'POST',
+      '/v2/search',
+      {
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        keyless: options.keyless,
+        keylessCapable: !(
+          options.domainTools || options.sources?.includes('alexandria')
+        ),
+      },
+      searchBody
+    );
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
+  try {
+    validateSearchOptions(options);
+  } catch (error) {
+    console.error(
+      'Error:',
+      error instanceof Error ? error.message : 'Unknown error occurred'
+    );
+    process.exit(1);
+  }
+
   const result = await executeSearch(options);
 
   if (!result.success) {
@@ -406,28 +816,59 @@ export async function handleSearchCommand(
     return;
   }
 
+  // --urls mode: emit one deduplicated URL per line for Unix piping
+  if (options.urls) {
+    const urls = collectSearchUrls(result.data);
+    const content = urls.length > 0 ? `${urls.join('\n')}\n` : '';
+    writeOutput(content, options.output, !!options.output);
+    return;
+  }
+
+  // --jsonl mode: emit one compact JSON record per line
+  if (options.jsonl) {
+    const records = collectSearchJsonlRecords(result.data, {
+      select: options.select,
+      maxChars: options.maxChars,
+    });
+    const content =
+      records.length > 0
+        ? `${records.map((record) => JSON.stringify(record)).join('\n')}\n`
+        : '';
+    writeOutput(content, options.output, !!options.output);
+    return;
+  }
+
   // Check if there are any results
   const hasResults =
     (result.data.tools && result.data.tools.length > 0) ||
     (result.data.web && result.data.web.length > 0) ||
     (result.data.images && result.data.images.length > 0) ||
     (result.data.news && result.data.news.length > 0) ||
+    (result.data.papers && result.data.papers.length > 0) ||
     (result.data.developer && result.data.developer.length > 0) ||
     (result.data.additionalResults && result.data.additionalResults.length > 0);
 
-  if (!hasResults && !(result.data.tools && (options.json || options.pretty))) {
+  const wantsJson =
+    options.json ||
+    options.pretty ||
+    Boolean(options.select && options.select.length > 0);
+
+  if (!hasResults && !wantsJson) {
     console.log('No results found.');
     return;
   }
 
   let outputContent: string;
 
-  // Use JSON format if --json or --pretty flag is set
-  // --pretty implies JSON output
-  if (options.json || options.pretty) {
+  // Use JSON format if --json, --pretty, or --select flag is set
+  if (wantsJson) {
+    const shapedData = shapeSearchData(result.data, {
+      select: options.select,
+      maxChars: options.maxChars,
+    });
     const jsonOutput: Record<string, any> = {
       success: true,
-      data: result.data,
+      data: shapedData,
     };
 
     if (result.warning) {
@@ -445,7 +886,12 @@ export async function handleSearchCommand(
       : JSON.stringify(jsonOutput);
   } else {
     // Default to human-readable format
-    outputContent = formatSearchReadable(result.data, options);
+    const readableData =
+      options.maxChars !== undefined
+        ? (truncateChars(result.data, options.maxChars)
+            .value as SearchResultData)
+        : result.data;
+    outputContent = formatSearchReadable(readableData, options);
   }
 
   writeOutput(outputContent, options.output, !!options.output);

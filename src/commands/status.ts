@@ -192,15 +192,23 @@ async function fetchCreditUsage(
 export async function getStatus(
   options: { apiKey?: string; apiUrl?: string } = {}
 ): Promise<StatusResult> {
-  if (options.apiKey || options.apiUrl) {
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (options.apiKey || normalizedApiUrl) {
     updateConfig({
       ...(options.apiKey ? { apiKey: options.apiKey } : {}),
-      ...(options.apiUrl ? { apiUrl: options.apiUrl } : {}),
+      ...(normalizedApiUrl ? { apiUrl: normalizedApiUrl } : {}),
     });
   }
 
   const config = getConfig();
-  const apiUrl = options.apiUrl || config.apiUrl || 'https://api.firecrawl.dev';
+  const apiUrl = (
+    normalizedApiUrl ||
+    config.apiUrl ||
+    'https://api.firecrawl.dev'
+  )
+    .trim()
+    .replace(/\/+$/, '');
   const customApiUrl = isCustomApiUrl(apiUrl);
   const authSource = getAuthSource(options.apiKey);
   const result: StatusResult = {

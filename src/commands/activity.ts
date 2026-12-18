@@ -290,8 +290,10 @@ export async function executeActivity(
       throw new Error('Limit must be an integer between 1 and 100');
     }
 
-    if (options.apiKey || options.apiUrl) {
-      getClient({ apiKey: options.apiKey, apiUrl: options.apiUrl });
+    const normalizedApiUrl =
+      options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+    if (options.apiKey || normalizedApiUrl) {
+      getClient({ apiKey: options.apiKey, apiUrl: normalizedApiUrl });
     }
 
     const config = getConfig();
@@ -299,10 +301,12 @@ export async function executeActivity(
     validateConfig(apiKey);
 
     const apiUrl = (
-      options.apiUrl ||
+      normalizedApiUrl ||
       config.apiUrl ||
       'https://api.firecrawl.dev'
-    ).replace(/\/+$/, '');
+    )
+      .trim()
+      .replace(/\/+$/, '');
 
     const params = new URLSearchParams();
     if (normalizedEndpoint) {

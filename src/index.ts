@@ -18,6 +18,7 @@ import {
 } from './commands/alexandria';
 import { readFileSync } from 'fs';
 import {
+  buildScrapeParams,
   handleScrapeCommand,
   handleMultiScrapeCommand,
   handleAllScrapeCommand,
@@ -27,13 +28,13 @@ import { configure, viewConfig } from './commands/config';
 import { handleCreditUsageCommand } from './commands/credit-usage';
 import { handleCrawlCommand } from './commands/crawl';
 import {
-  collectBatchScrapeUrls,
+  collectBatchScrapeUrlsAsync,
   handleBatchScrapeCommand,
 } from './commands/batch-scrape';
 import { handleMapCommand } from './commands/map';
 import { handleParseCommand } from './commands/parse';
 import { createMonitorCommand } from './commands/monitor';
-import { handleSearchCommand } from './commands/search';
+import { handleSearchCommand, VALID_SEARCH_SOURCES } from './commands/search';
 import { handleDeveloperSearchCommand } from './commands/developer';
 import { handleGovSearchCommand } from './commands/gov';
 import {
@@ -92,6 +93,10 @@ import { handleEnvPullCommand } from './commands/env';
 import { handleStatusCommand } from './commands/status';
 import { handleDoctorCommand } from './commands/doctor';
 import { isUrl, normalizeUrl } from './utils/url';
+import { validateKeylessOverride } from './utils/client';
+import { buildDryRunPreview, emitDryRunPreview } from './utils/dry-run';
+import { mergeAndNormalizeUrls, readUrlsFromStream } from './utils/stdin';
+import { parseMaxChars, parseSelectFields } from './utils/transform';
 import { resolveScrapeTarget } from './utils/scrape-target';
 import {
   onlyMainContentFlag,
@@ -415,18 +420,63 @@ program
     // Command-level credentials take precedence over root options.
     const globalOptions = thisCommand.opts();
     const commandOptions = actionCommand.opts();
-    if (commandOptions.apiKey || globalOptions.apiKey) {
-      updateConfig({ apiKey: commandOptions.apiKey || globalOptions.apiKey });
-    }
-    if (globalOptions.apiUrl) {
-      updateConfig({ apiUrl: globalOptions.apiUrl });
+    const commandName = actionCommand.name();
+    const parentCommandName = actionCommand.parent?.name();
+    const parentOpts =
+      commandName === 'stop' && parentCommandName === 'interact'
+        ? actionCommand.parent?.opts()
+        : undefined;
+    const isKeylessApiCommand =
+      commandName === 'scrape' ||
+      commandName === 'search' ||
+      commandName === 'parse' ||
+      commandName === 'interact' ||
+      (commandName === 'stop' && parentCommandName === 'interact');
+
+    const forceKeyless =
+      isKeylessApiCommand &&
+      Boolean(
+        commandOptions.keyless ||
+        commandOptions.anonymous ||
+        parentOpts?.keyless ||
+        parentOpts?.anonymous
+      );
+
+    if (forceKeyless) {
+      try {
+        validateKeylessOverride({
+          keyless: true,
+          apiKey:
+            commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey,
+          apiUrl:
+            commandOptions.apiUrl || parentOpts?.apiUrl || globalOptions.apiUrl,
+        });
+      } catch (error) {
+        console.error(
+          'Error:',
+          error instanceof Error ? error.message : String(error)
+        );
+        process.exit(1);
+      }
+    } else {
+      const effectiveApiKey =
+        commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey;
+      const effectiveApiUrl = parentOpts?.apiUrl || globalOptions.apiUrl;
+      if (effectiveApiKey) {
+        updateConfig({ apiKey: effectiveApiKey });
+      }
+      if (effectiveApiUrl) {
+        updateConfig({ apiUrl: effectiveApiUrl });
+      }
     }
 
     // Check if this command requires authentication
-    const commandName = actionCommand.name();
     if (commandName === 'scrape')
       resolveScrapeTarget(actionCommand.args, commandOptions);
-    if (AUTH_REQUIRED_COMMANDS.includes(commandName)) {
+    if (
+      AUTH_REQUIRED_COMMANDS.includes(commandName) &&
+      !commandOptions.dryRun
+    ) {
       // Skip auth for custom API URLs (e.g., local development)
       // Check both global and command-level options
       const { isCustomApiUrl } = await import('./utils/config');
@@ -550,22 +600,76 @@ function createScrapeCommand(): Command {
     .option('--actions <json>', 'JSON actions array to run during scrape')
     .option('--actions-file <path>', 'Path to JSON actions file')
     .option('--proxy <proxy>', 'Proxy mode for scraping (e.g., auto, basic)')
+    .option(
+      '--stdin',
+      'Read newline-separated URLs from stdin (blank lines and # comments ignored)',
+      false
+    )
+    .option(
+      '--jsonl',
+      'Output one compact JSON record per line (NDJSON)',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
+    .option(
+      '--max-chars <n>',
+      'Truncate text content fields to at most N characters',
+      parseMaxChars
+    )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
 
     .action(async (positionalArgs, options) => {
       onlyMainContentFlag(options);
+      const keyless = Boolean(options.keyless || options.anonymous);
       const target = resolveScrapeTarget(positionalArgs ?? [], options);
       if (target.kind === 'alexandria') {
+        if (options.dryRun) {
+          const preview = buildDryRunPreview(
+            'POST',
+            '/v2/scrape',
+            {
+              apiKey: options.apiKey,
+              apiUrl: options.apiUrl,
+              keyless,
+              keylessCapable: false,
+            },
+            { alexandria: target.calls },
+            options.requestId
+              ? { 'x-request-id': options.requestId }
+              : undefined
+          );
+          emitDryRunPreview(preview, options);
+          return;
+        }
         await handleAlexandria(target.calls, options);
         return;
       }
-      const { urls, positionalFormats } = target;
+      const { positionalFormats } = target;
+      let urls = target.urls;
 
       let schema: Record<string, unknown> | undefined;
       let actions: Record<string, unknown>[] | undefined;
       let parseRules: Record<string, unknown> | undefined;
       let networkUrls: string[] | undefined;
+      let select: string[] | undefined;
 
       try {
+        if (options.select !== undefined) {
+          select = parseSelectFields(options.select);
+        }
         schema = parseJsonObject(options.schema, undefined, '--schema');
         actions = parseJsonArray(options.actions, undefined, '--actions');
         if (
@@ -590,26 +694,25 @@ function createScrapeCommand(): Command {
           networkUrls = parseNetworkUrls(options.networkUrls);
           validateNetworkUrls(networkUrls);
         }
+        if (options.schemaFile) {
+          schema = parseJsonObject(
+            undefined,
+            options.schemaFile,
+            '--schema-file'
+          );
+        }
+        if (options.actionsFile) {
+          actions = parseJsonArray(
+            undefined,
+            options.actionsFile,
+            '--actions-file'
+          );
+        }
       } catch (error) {
         if (error instanceof Error) {
           console.error('Error:', error.message);
           process.exit(1);
         }
-      }
-
-      if (options.schemaFile) {
-        schema = parseJsonObject(
-          undefined,
-          options.schemaFile,
-          '--schema-file'
-        );
-      }
-      if (options.actionsFile) {
-        actions = parseJsonArray(
-          undefined,
-          options.actionsFile,
-          '--actions-file'
-        );
       }
 
       // Determine format
@@ -630,21 +733,50 @@ function createScrapeCommand(): Command {
         format = 'markdown';
       }
 
-      const scrapeOptions = parseScrapeOptions({
-        ...options,
-        url: urls[0],
-        format,
-        networkUrls,
-        parseRules,
-      });
-      const scrapeOptionsWithExtensions = {
-        ...scrapeOptions,
+      // Validate scrape options before reading stdin so invalid flags fail fast
+      const baseScrapeOptions = {
+        ...parseScrapeOptions({
+          ...options,
+          url: urls[0] ?? 'https://example.com',
+          format,
+          networkUrls,
+          parseRules,
+        }),
         schema,
         actions,
         proxy: options.proxy,
+        jsonl: options.jsonl,
+        stdin: options.stdin,
+        select,
+        maxChars: options.maxChars,
+        keyless,
+        dryRun: options.dryRun,
+      };
+      try {
+        buildScrapeParams(baseScrapeOptions);
+      } catch (error) {
+        console.error(
+          'Error:',
+          error instanceof Error ? error.message : 'Unknown error occurred'
+        );
+        process.exit(1);
+      }
+
+      if (options.stdin) {
+        const stdinUrls = await readUrlsFromStream();
+        urls = mergeAndNormalizeUrls([urls, stdinUrls]);
+        if (urls.length === 0) {
+          console.error('Error: No URLs provided on stdin.');
+          process.exit(1);
+        }
+      }
+
+      const scrapeOptionsWithExtensions = {
+        ...baseScrapeOptions,
+        url: urls[0],
       };
 
-      if (urls.length === 1) {
+      if (urls.length === 1 && !options.jsonl) {
         await handleScrapeCommand(scrapeOptionsWithExtensions);
       } else {
         await handleMultiScrapeCommand(urls, scrapeOptionsWithExtensions);
@@ -850,6 +982,11 @@ function createCrawlCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positionalUrlOrJobId, options) => {
       // Use positional argument if provided, otherwise use --url option
       const urlOrJobId = positionalUrlOrJobId || options.url;
@@ -917,6 +1054,7 @@ function createCrawlCommand(): Command {
         scrapeOptions,
         webhook,
         cancel: options.cancel,
+        dryRun: options.dryRun,
       };
 
       await handleCrawlCommand(crawlOptions);
@@ -936,7 +1074,12 @@ function createBatchScrapeCommand(): Command {
     .argument('[urls-or-job-id...]', 'URLs to scrape, or a job ID to check')
     .option(
       '--urls-file <path>',
-      'File with one URL per line (blank lines and # comments ignored)'
+      'File with one URL per line, or "-" to read from stdin (blank lines and # comments ignored)'
+    )
+    .option(
+      '--stdin',
+      'Read newline-separated URLs from stdin (blank lines and # comments ignored)',
+      false
     )
     .option(
       '-f, --format <formats>',
@@ -1028,9 +1171,17 @@ function createBatchScrapeCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positional: string[], options, command: Command) => {
       const jobId =
-        positional.length === 1 && isJobId(positional[0])
+        positional.length === 1 &&
+        isJobId(positional[0]) &&
+        !options.stdin &&
+        !options.urlsFile
           ? positional[0]
           : undefined;
 
@@ -1043,7 +1194,10 @@ function createBatchScrapeCommand(): Command {
 
       try {
         if (!jobId) {
-          urls = collectBatchScrapeUrls(positional, options.urlsFile);
+          urls = await collectBatchScrapeUrlsAsync(positional, {
+            urlsFile: options.urlsFile,
+            stdin: options.stdin,
+          });
         }
         schema =
           parseJsonObject(options.schema, undefined, '--schema') ??
@@ -1116,6 +1270,8 @@ function createBatchScrapeCommand(): Command {
         webhook,
         maxConcurrency: options.maxConcurrency,
         ignoreInvalidUrls: options.ignoreInvalidUrls,
+        stdin: options.stdin,
+        dryRun: options.dryRun,
       });
     });
 
@@ -1161,7 +1317,21 @@ function createMapCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON link object per line (NDJSON)',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positionalUrl, options) => {
       // Use positional URL if provided, otherwise use --url option
       const url = positionalUrl || options.url;
@@ -1172,12 +1342,28 @@ function createMapCommand(): Command {
         process.exit(1);
       }
 
+      let select: string[] | undefined;
+      if (options.select !== undefined) {
+        try {
+          select = parseSelectFields(options.select);
+        } catch (error) {
+          console.error(
+            'Error:',
+            error instanceof Error ? error.message : String(error)
+          );
+          process.exit(1);
+        }
+      }
+
       const mapOptions = {
         urlOrJobId: url,
         wait: options.wait,
         output: options.output,
         json: options.json,
+        jsonl: options.jsonl,
+        select,
         pretty: options.pretty,
+        dryRun: options.dryRun,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
         limit: options.limit,
@@ -1241,6 +1427,17 @@ function createParseCommand(): Command {
       'Show request timing and other useful information',
       false
     )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .addHelpText(
       'after',
       `
@@ -1286,6 +1483,8 @@ Max upload size: 50 MB
         json: options.json,
         timing: options.timing,
         query: options.query,
+        keyless: Boolean(options.keyless || options.anonymous),
+        dryRun: options.dryRun,
       });
     });
 
@@ -1311,11 +1510,33 @@ function createSearchCommand(): Command {
     )
     .option(
       '--sources <sources>',
-      'Comma-separated sources: web, images, news, alexandria (default: web; with an API key, alexandria is always added)'
+      'Comma-separated sources: web, images, news, papers, alexandria (default: web; with an API key, alexandria is always added)'
     )
     .option(
       '--categories <categories>',
       'Comma-separated categories to filter: research, pdf, developer, gov (research filters web results to research-affiliated websites -- it is NOT the paper index; for papers use `firecrawl research search-papers`. developer searches an index of public repositories, GitHub issues, merged PRs, READMEs, and docs. gov searches US federal, state, and local government legal and regulatory sources and cannot be combined with other categories)'
+    )
+    .option(
+      '--include-domains <domains>',
+      'Comma-separated domains to restrict results to'
+    )
+    .option(
+      '--exclude-domains <domains>',
+      'Comma-separated domains to exclude from results'
+    )
+    .option(
+      '--from <date>',
+      'Inclusive lower date bound (YYYY-MM-DD; cannot be combined with --tbs)'
+    )
+    .option(
+      '--to <date>',
+      'Inclusive upper date bound (YYYY-MM-DD; cannot be combined with --tbs)'
+    )
+    .addOption(
+      new Option(
+        '--lane <lane>',
+        'Search lane: instant (default) or ultra'
+      ).choices(['instant', 'ultra'])
     )
     .option(
       '--tbs <value>',
@@ -1366,12 +1587,38 @@ function createSearchCommand(): Command {
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
-    // .option(
-    //   '-p, --pretty',
-    //   'Output as pretty JSON (default: human-readable)',
-    //   false
-    // )
+    .option('--pretty', 'Pretty print JSON output (implies --json)', false)
     .option('--json', 'Output as compact JSON', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON record per line (NDJSON)',
+      false
+    )
+    .option(
+      '--urls',
+      'Output one deduplicated result URL per line for Unix piping',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
+    .option(
+      '--max-chars <n>',
+      'Truncate text content fields to at most N characters',
+      parseMaxChars
+    )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (query, toolQuery, options) => {
       const alexandriaOnly = toolQuery !== undefined;
       if (alexandriaOnly && query !== 'alexandria') {
@@ -1402,14 +1649,49 @@ function createSearchCommand(): Command {
           .map((s: string) => s.trim().toLowerCase()) as SearchSource[];
 
         // Validate sources
-        const validSources = ['web', 'images', 'news', 'alexandria'];
         for (const source of sources) {
-          if (!validSources.includes(source)) {
+          if (!VALID_SEARCH_SOURCES.includes(source)) {
             console.error(
-              `Error: Invalid source "${source}". Valid sources: ${validSources.join(', ')}`
+              `Error: Invalid source "${source}". Valid sources: ${VALID_SEARCH_SOURCES.join(', ')}`
             );
             process.exit(1);
           }
+        }
+      }
+
+      // Parse domain filters
+      let includeDomains: string[] | undefined;
+      if (options.includeDomains !== undefined) {
+        includeDomains = parseCommaList(options.includeDomains);
+        if (!includeDomains) {
+          console.error(
+            'Error: --include-domains requires at least one domain'
+          );
+          process.exit(1);
+        }
+      }
+      let excludeDomains: string[] | undefined;
+      if (options.excludeDomains !== undefined) {
+        excludeDomains = parseCommaList(options.excludeDomains);
+        if (!excludeDomains) {
+          console.error(
+            'Error: --exclude-domains requires at least one domain'
+          );
+          process.exit(1);
+        }
+      }
+
+      // Parse --select fields
+      let select: string[] | undefined;
+      if (options.select !== undefined) {
+        try {
+          select = parseSelectFields(options.select);
+        } catch (error) {
+          console.error(
+            'Error:',
+            error instanceof Error ? error.message : String(error)
+          );
+          process.exit(1);
         }
       }
 
@@ -1459,6 +1741,11 @@ function createSearchCommand(): Command {
         limit: options.limit,
         sources,
         categories,
+        includeDomains,
+        excludeDomains,
+        from: options.from,
+        to: options.to,
+        lane: options.lane,
         tbs: options.tbs,
         location: options.location,
         country: options.country,
@@ -1471,8 +1758,14 @@ function createSearchCommand(): Command {
         onlyMainContent: onlyMainContentFlag(options),
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
+        keyless: Boolean(options.keyless || options.anonymous),
+        dryRun: options.dryRun,
         output: options.output,
         json: options.json,
+        jsonl: options.jsonl,
+        urls: options.urls,
+        select,
+        maxChars: options.maxChars,
         pretty: options.pretty,
       };
 
@@ -2166,6 +2459,11 @@ function createAgentCommand(): Command {
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     // Alexandria beta: agent threads (spark-2).
     .addOption(
       new Option(
@@ -2372,6 +2670,7 @@ function createAgentCommand(): Command {
         output: options.output,
         json: options.json,
         pretty: options.pretty,
+        dryRun: options.dryRun,
         webhook,
         exchange: Object.values(exchange).some((value) => value !== undefined)
           ? exchange
@@ -2729,11 +3028,13 @@ async function ensureProfilesAuthenticated(options: {
   if (options.apiKey) {
     updateConfig({ apiKey: options.apiKey });
   }
-  if (options.apiUrl) {
-    updateConfig({ apiUrl: options.apiUrl });
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (normalizedApiUrl) {
+    updateConfig({ apiUrl: normalizedApiUrl });
   }
   const { isCustomApiUrl } = await import('./utils/config');
-  if (!isCustomApiUrl(options.apiUrl)) {
+  if (!isCustomApiUrl(normalizedApiUrl)) {
     await ensureAuthenticated();
   }
 }
@@ -2864,6 +3165,12 @@ function createInteractCommand(): Command {
       'Firecrawl API key (overrides global --api-key)'
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .addHelpText(
@@ -2947,6 +3254,7 @@ function createInteractCommand(): Command {
         timeout: options.timeout,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
+        keyless: Boolean(options.keyless || options.anonymous),
         output: options.output,
         json: options.json,
       });
@@ -2961,6 +3269,12 @@ function createInteractCommand(): Command {
       'Firecrawl API key (overrides global --api-key)'
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .addHelpText(
@@ -2971,11 +3285,18 @@ Examples:
   $ firecrawl interact stop <scrape-id>
 `
     )
-    .action(async (scrapeId, options) => {
+    .action(async (scrapeId, options, command: Command) => {
+      const parentOpts = command.parent?.opts() ?? {};
       await handleInteractStop({
         scrapeId,
-        apiKey: options.apiKey,
-        apiUrl: options.apiUrl,
+        apiKey: options.apiKey ?? parentOpts.apiKey,
+        apiUrl: options.apiUrl ?? parentOpts.apiUrl,
+        keyless: Boolean(
+          options.keyless ||
+          options.anonymous ||
+          parentOpts.keyless ||
+          parentOpts.anonymous
+        ),
         output: options.output,
         json: options.json,
       });

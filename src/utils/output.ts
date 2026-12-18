@@ -5,6 +5,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ScrapeResult, ScrapeFormat } from '../types/scrape';
+import { selectFields, truncateChars } from './transform';
 
 /**
  * Determine if output should be JSON based on flag or file extension
@@ -32,6 +33,17 @@ const RAW_TEXT_FORMATS: ScrapeFormat[] = [
   'images',
   'emails',
   'phoneNumbers',
+  'summary',
+];
+
+/**
+ * Document text formats whose raw single-format output can safely be truncated
+ * by --max-chars without slicing through URLs, emails, or phone numbers.
+ */
+const TRUNCATABLE_RAW_TEXT_FORMATS: ScrapeFormat[] = [
+  'html',
+  'rawHtml',
+  'markdown',
   'summary',
 ];
 
@@ -202,11 +214,31 @@ export function writeOutput(
   }
 }
 
+export interface ScrapeOutputShapeOptions {
+  jsonl?: boolean;
+  select?: string[];
+  maxChars?: number;
+}
+
+function shapeJsonOutput(
+  data: unknown,
+  shape?: ScrapeOutputShapeOptions
+): unknown {
+  let shaped = data;
+  if (shape?.select && shape.select.length > 0) {
+    shaped = selectFields(shaped, shape.select);
+  }
+  if (shape?.maxChars !== undefined) {
+    shaped = truncateChars(shaped, shape.maxChars).value;
+  }
+  return shaped;
+}
+
 /**
  * Handle scrape result output
  *
  * Output behavior:
- * - If --json flag or .json output file: always JSON output
+ * - If --json, --jsonl, --select, or .json output file: always JSON output
  * - Single text format (html, markdown, links without includeText, images, emails, phoneNumbers, summary, rawHtml): raw content
  * - Single complex format (screenshot, json, branding, network, parse, links with includeText, etc.): JSON output
  * - Multiple formats: JSON with all requested data
@@ -216,7 +248,8 @@ export function handleScrapeOutput(
   formats: ScrapeFormat[],
   outputPath?: string,
   pretty: boolean = false,
-  json: boolean = false
+  json: boolean = false,
+  shape?: ScrapeOutputShapeOptions
 ): void {
   if (!result.success) {
     // Always use stderr for errors to allow piping
@@ -228,23 +261,32 @@ export function handleScrapeOutput(
     return;
   }
 
+  const useJsonl = Boolean(shape?.jsonl);
+  const hasSelect = Boolean(shape?.select && shape.select.length > 0);
   // Determine if we should force JSON output
   const forceJson =
     shouldOutputJson(outputPath, json) ||
+    useJsonl ||
+    hasSelect ||
     Array.isArray((result.data as any).tools);
 
   // If JSON is forced, always output JSON regardless of format
   if (forceJson) {
+    const shaped = shapeJsonOutput(result.data, shape);
     let jsonContent: string;
     try {
-      jsonContent = pretty
-        ? JSON.stringify(result.data, null, 2)
-        : JSON.stringify(result.data);
+      jsonContent =
+        pretty && !useJsonl
+          ? JSON.stringify(shaped, null, 2)
+          : JSON.stringify(shaped);
     } catch (error) {
       jsonContent = JSON.stringify({
         error: 'Failed to serialize response',
         message: error instanceof Error ? error.message : 'Unknown error',
       });
+    }
+    if (useJsonl && jsonContent.length > 0 && !jsonContent.endsWith('\n')) {
+      jsonContent += '\n';
     }
     writeOutput(jsonContent, outputPath, !!outputPath);
     return;
@@ -264,12 +306,18 @@ export function handleScrapeOutput(
   if (isSingleFormat && isRawTextFormat && singleFormat) {
     const content = extractContent(result.data, singleFormat);
     if (content !== null) {
-      writeOutput(content, outputPath, !!outputPath);
+      const canTruncateRaw =
+        shape?.maxChars !== undefined &&
+        TRUNCATABLE_RAW_TEXT_FORMATS.includes(singleFormat);
+      const finalContent = canTruncateRaw
+        ? (truncateChars(content, shape!.maxChars!).value as string)
+        : content;
+      writeOutput(finalContent, outputPath, !!outputPath);
       return;
     }
   }
 
-  // Single screenshot format: output nicely formatted
+  // Single screenshot format: output nicely formatted (never slice screenshot URL)
   if (
     isSingleFormat &&
     singleFormat === 'screenshot' &&
@@ -291,11 +339,14 @@ export function handleScrapeOutput(
     outputData = extractMultipleFormats(result.data, formats);
   }
 
+  outputData = shapeJsonOutput(outputData, shape);
+
   let jsonContent: string;
   try {
-    jsonContent = pretty
-      ? JSON.stringify(outputData, null, 2)
-      : JSON.stringify(outputData);
+    jsonContent =
+      pretty && !useJsonl
+        ? JSON.stringify(outputData, null, 2)
+        : JSON.stringify(outputData);
   } catch (error) {
     jsonContent = JSON.stringify({
       error: 'Failed to serialize response',

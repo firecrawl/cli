@@ -5,6 +5,7 @@ import {
   handleInteractExecute,
   handleInteractProfilesDelete,
   handleInteractProfilesList,
+  handleInteractStop,
   validateProfileName,
   type InteractProfile,
 } from '../../commands/interact';
@@ -83,6 +84,78 @@ describe('handleInteractExecute', () => {
       code: 'console.log(1)',
       language: 'node',
     });
+  });
+
+  it('omits Authorization and sends X-Origin: cli when keyless is forced even with stored API key', async () => {
+    await handleInteractExecute({
+      scrapeId: 'scrape-1',
+      prompt: 'Click the button',
+      keyless: true,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [
+      string,
+      { headers: Record<string, string> },
+    ];
+    expect(url).toBe('https://api.firecrawl.dev/v2/scrape/scrape-1/interact');
+    expect(init.headers['X-Origin']).toBe('cli');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('omits Authorization on interact stop when keyless is forced', async () => {
+    await handleInteractStop({
+      scrapeId: 'scrape-1',
+      keyless: true,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [
+      string,
+      { method: string; headers: Record<string, string> },
+    ];
+    expect(url).toBe('https://api.firecrawl.dev/v2/scrape/scrape-1/interact');
+    expect(init.method).toBe('DELETE');
+    expect(init.headers['X-Origin']).toBe('cli');
+    expect(init.headers.Authorization).toBeUndefined();
+  });
+
+  it('rejects keyless combined with --api-key or custom --api-url', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit');
+    }) as any);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      await expect(
+        handleInteractExecute({
+          scrapeId: 'scrape-1',
+          prompt: 'Hi',
+          keyless: true,
+          apiKey: 'fc-123',
+        })
+      ).rejects.toThrow('process.exit');
+      expect(errSpy).toHaveBeenCalledWith(
+        'Error:',
+        expect.stringContaining('--keyless cannot be combined with --api-key')
+      );
+
+      await expect(
+        handleInteractStop({
+          scrapeId: 'scrape-1',
+          keyless: true,
+          apiUrl: 'http://localhost:3002',
+        })
+      ).rejects.toThrow('process.exit');
+      expect(errSpy).toHaveBeenCalledWith(
+        'Error:',
+        expect.stringContaining('custom --api-url')
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      exitSpy.mockRestore();
+      errSpy.mockRestore();
+    }
   });
 });
 
@@ -362,6 +435,37 @@ describe('handleInteractProfilesDelete', () => {
       expect.stringContaining('at most 128 UTF-8 bytes')
     );
 
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('still requires credentials when cloud apiUrl has trailing slashes', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', '');
+    vi.mocked(loadCredentials).mockReturnValue(null);
+    initializeConfig({
+      apiKey: undefined,
+      apiUrl: undefined,
+    });
+
+    await handleInteractProfilesList({
+      apiUrl: 'https://api.firecrawl.dev///',
+    });
+
+    expect(exitSpy).toHaveBeenLastCalledWith(1);
+    expect(errorSpy).toHaveBeenLastCalledWith(
+      'Error:',
+      expect.stringContaining('firecrawl login')
+    );
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    await handleInteractProfilesDelete('my-profile', {
+      apiUrl: 'https://api.firecrawl.dev/',
+    });
+
+    expect(exitSpy).toHaveBeenLastCalledWith(1);
+    expect(errorSpy).toHaveBeenLastCalledWith(
+      'Error:',
+      expect.stringContaining('firecrawl login')
+    );
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

@@ -2,6 +2,8 @@
  * Scrape command implementation
  */
 
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
+import { dirname } from 'node:path';
 import type { FormatOption } from 'firecrawl';
 import type {
   ScrapeOptions,
@@ -9,9 +11,17 @@ import type {
   ScrapeFormat,
   ScrapeLocation,
 } from '../types/scrape';
-import { getClient, isKeylessMode, keylessRequest } from '../utils/client';
+import {
+  getClient,
+  isKeylessMode,
+  keylessRequest,
+  validateKeylessOverride,
+} from '../utils/client';
+import { isCustomApiUrl } from '../utils/config';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { validateNetworkUrls, validateParseRules } from '../utils/options';
 import { handleScrapeOutput, writeOutput } from '../utils/output';
+import { selectFields, truncateChars } from '../utils/transform';
 import {
   saveInteractSession,
   clearInteractSession,
@@ -154,21 +164,36 @@ export function resolveScrapeFormats(options: ScrapeOptions): {
 }
 
 /**
- * Execute the scrape command
+ * Validate local scrape options before executing or previewing.
  */
-export async function executeScrape(
-  options: ScrapeOptions
-): Promise<ScrapeResult> {
-  // Build and validate scrape formats
-  let resolvedFormats: FormatOption[];
-  try {
-    resolvedFormats = resolveScrapeFormats(options).requestFormats;
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error occurred',
-    };
+export function validateScrapeOptions(options: ScrapeOptions): void {
+  validateKeylessOverride(options);
+
+  if (options.keyless && options.domainTools) {
+    throw new Error('--keyless cannot be combined with --domain-tools');
   }
+  if (options.json && options.jsonl) {
+    throw new Error('Use either --json or --jsonl, not both');
+  }
+  if (options.jsonl && options.pretty) {
+    throw new Error('--jsonl cannot be combined with --pretty');
+  }
+  if (
+    options.maxChars !== undefined &&
+    (!Number.isSafeInteger(options.maxChars) || options.maxChars < 1)
+  ) {
+    throw new Error('--max-chars must be a positive integer (>= 1)');
+  }
+}
+
+/**
+ * Build validated /v2/scrape parameters (excluding `url`).
+ */
+export function buildScrapeParams(
+  options: ScrapeOptions
+): Record<string, unknown> {
+  validateScrapeOptions(options);
+  const resolvedFormats = resolveScrapeFormats(options).requestFormats;
 
   const scrapeParams: Record<string, unknown> = {
     formats: resolvedFormats,
@@ -223,24 +248,64 @@ export async function executeScrape(
     scrapeParams.redactPII = true;
   }
 
+  if (options.toolDetail !== undefined) {
+    scrapeParams.toolDetail = options.toolDetail;
+  }
+
+  if (options.domainTools) {
+    scrapeParams.domainTools = true;
+  }
+
+  return scrapeParams;
+}
+
+/**
+ * Execute the scrape command
+ */
+export async function executeScrape(
+  options: ScrapeOptions
+): Promise<ScrapeResult> {
+  // Build and validate scrape options and formats
+  let scrapeParams: Record<string, unknown>;
+  try {
+    scrapeParams = buildScrapeParams(options);
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error occurred',
+    };
+  }
+
   // Execute scrape with timing - only wrap the scrape call in try-catch
   const requestStartTime = Date.now();
 
   try {
-    if (options.toolDetail !== undefined)
-      scrapeParams.toolDetail = options.toolDetail;
     if (options.domainTools) {
       requireAlexandriaKey(options.apiKey);
-      scrapeParams.domainTools = true;
     }
     let result: any;
-    if (isKeylessMode(options.apiKey, options.apiUrl)) {
+    const keyless = isKeylessMode(
+      options.apiKey,
+      options.apiUrl,
+      options.keyless
+    );
+    if (keyless) {
       // Keyless free tier: header-less request. The API identifies the CLI via
       // the `integration: 'cli'` field already in scrapeParams.
-      const json = await keylessRequest('/v2/scrape', {
-        url: options.url,
-        ...scrapeParams,
-      });
+      const json =
+        options.keyless && isCustomApiUrl()
+          ? await keylessRequest(
+              '/v2/scrape',
+              {
+                url: options.url,
+                ...scrapeParams,
+              },
+              { forceCloudUrl: true }
+            )
+          : await keylessRequest('/v2/scrape', {
+              url: options.url,
+              ...scrapeParams,
+            });
       result = json?.data ?? json;
     } else {
       const app = getClient({
@@ -253,7 +318,7 @@ export async function executeScrape(
     outputTiming(options, requestStartTime, requestEndTime);
 
     const scrapeId = result?.metadata?.scrapeId;
-    if (scrapeId) {
+    if (scrapeId && !options.skipInteractSession) {
       process.stderr.write(`Scrape ID: ${scrapeId}\n`);
       try {
         saveInteractSession({
@@ -292,11 +357,62 @@ export async function executeScrape(
 export async function handleScrapeCommand(
   options: ScrapeOptions
 ): Promise<void> {
+  if (options.dryRun) {
+    let scrapeParams: Record<string, unknown>;
+    try {
+      scrapeParams = buildScrapeParams(options);
+    } catch (error) {
+      console.error(
+        'Error:',
+        error instanceof Error ? error.message : 'Unknown error occurred'
+      );
+      process.exit(1);
+      return;
+    }
+    const preview = buildDryRunPreview(
+      'POST',
+      '/v2/scrape',
+      {
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        keyless: options.keyless,
+        keylessCapable: true,
+      },
+      { url: options.url, ...scrapeParams }
+    );
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
+  try {
+    validateScrapeOptions(options);
+  } catch (error) {
+    console.error(
+      'Error:',
+      error instanceof Error ? error.message : 'Unknown error occurred'
+    );
+    process.exit(1);
+    return;
+  }
+
   const result = await executeScrape(options);
 
-  // Query mode: output answer directly
-  if (options.query && result.success && result.data?.answer) {
-    writeOutput(result.data.answer, options.output, !!options.output);
+  // Query mode: output answer directly unless JSON/JSONL/select is requested
+  const forceStructured =
+    options.json ||
+    options.jsonl ||
+    Boolean(options.select && options.select.length > 0);
+  if (
+    options.query &&
+    !forceStructured &&
+    result.success &&
+    result.data?.answer
+  ) {
+    const answer =
+      options.maxChars !== undefined
+        ? (truncateChars(result.data.answer, options.maxChars).value as string)
+        : result.data.answer;
+    writeOutput(answer, options.output, !!options.output);
     return;
   }
 
@@ -310,7 +426,12 @@ export async function handleScrapeCommand(
     effectiveFormats.length > 0 ? effectiveFormats : ['markdown'],
     options.output,
     options.pretty,
-    options.json
+    options.json,
+    {
+      jsonl: options.jsonl,
+      select: options.select,
+      maxChars: options.maxChars,
+    }
   );
 }
 
@@ -331,22 +452,205 @@ function urlToFilename(url: string): string {
   }
 }
 
+const MULTI_SCRAPE_CONCURRENCY = 5;
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      await worker(items[current]);
+    }
+  });
+  await Promise.all(runners);
+}
+
 /**
- * Handle scrape for multiple URLs.
- * Each result is saved as a separate file in .firecrawl/
+ * Handle scrape for multiple URLs (or JSONL streaming).
+ * With --jsonl, emits one compact JSON record per URL to stdout (or -o file).
+ * Otherwise, each result is saved as a separate file in .firecrawl/.
  */
 export async function handleMultiScrapeCommand(
   urls: string[],
   options: ScrapeOptions
 ): Promise<void> {
+  let scrapeParams: Record<string, unknown>;
   try {
-    resolveScrapeFormats(options);
+    scrapeParams = buildScrapeParams(options);
   } catch (error) {
     console.error(
       'Error:',
       error instanceof Error ? error.message : 'Unknown error occurred'
     );
     process.exit(1);
+    return;
+  }
+
+  if (options.dryRun) {
+    const ctx = {
+      apiKey: options.apiKey,
+      apiUrl: options.apiUrl,
+      keyless: options.keyless,
+      keylessCapable: true,
+    };
+    if (options.jsonl) {
+      const lines = urls.map((url) =>
+        JSON.stringify(
+          buildDryRunPreview('POST', '/v2/scrape', ctx, {
+            url,
+            ...scrapeParams,
+          })
+        )
+      );
+      const content = lines.length > 0 ? `${lines.join('\n')}\n` : '';
+      writeOutput(content, options.output, !!options.output);
+      return;
+    }
+    if (urls.length === 1) {
+      const preview = buildDryRunPreview('POST', '/v2/scrape', ctx, {
+        url: urls[0],
+        ...scrapeParams,
+      });
+      emitDryRunPreview(preview, options);
+      return;
+    }
+    const requests = urls.map((url) => {
+      const { dryRun: _dryRun, ...req } = buildDryRunPreview(
+        'POST',
+        '/v2/scrape',
+        ctx,
+        { url, ...scrapeParams }
+      );
+      return req;
+    });
+    emitDryRunPreview({ dryRun: true, requests }, options);
+    return;
+  }
+
+  if (options.jsonl) {
+    let completedCount = 0;
+    let errorCount = 0;
+    const total = urls.length;
+    let outputStream: WriteStream | undefined;
+    let streamError: Error | undefined;
+
+    if (options.output) {
+      const dir = dirname(options.output);
+      if (dir && dir !== '.') {
+        mkdirSync(dir, { recursive: true });
+      }
+      outputStream = createWriteStream(options.output, { encoding: 'utf-8' });
+      outputStream.on('error', (err) => {
+        streamError = err;
+      });
+    }
+
+    const writeJsonlLine = async (line: string): Promise<void> => {
+      if (!outputStream) {
+        process.stdout.write(`${line}\n`);
+        return;
+      }
+      if (streamError) {
+        throw streamError;
+      }
+      if (!outputStream.write(`${line}\n`)) {
+        await new Promise<void>((resolve, reject) => {
+          const onDrain = () => {
+            outputStream!.off('error', onError);
+            resolve();
+          };
+          const onError = (err: Error) => {
+            outputStream!.off('drain', onDrain);
+            reject(err);
+          };
+          outputStream!.once('drain', onDrain);
+          outputStream!.once('error', onError);
+        });
+      }
+    };
+
+    const closeOutputStream = async (): Promise<void> => {
+      if (!outputStream) return;
+      if (streamError) {
+        outputStream.destroy();
+        throw streamError;
+      }
+      await new Promise<void>((resolve, reject) => {
+        outputStream!.once('finish', resolve);
+        outputStream!.once('error', reject);
+        outputStream!.end();
+      });
+    };
+
+    process.stderr.write(`Scraping ${total} URL${total === 1 ? '' : 's'}...\n`);
+
+    try {
+      await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
+        const scrapeOptions: ScrapeOptions = {
+          ...options,
+          url,
+          skipInteractSession: total > 1,
+        };
+        const result = await executeScrape(scrapeOptions);
+        const currentCount = ++completedCount;
+
+        let record: Record<string, unknown>;
+        if (!result.success) {
+          errorCount++;
+          process.stderr.write(
+            `[${currentCount}/${total}] Error: ${url} - ${result.error}\n`
+          );
+          record = {
+            url,
+            success: false,
+            error: result.error,
+          };
+        } else {
+          let shaped: unknown = result.data;
+          let truncated = false;
+          if (options.select && options.select.length > 0) {
+            shaped = selectFields(shaped, options.select);
+          }
+          if (options.maxChars !== undefined) {
+            const truncatedRes = truncateChars(shaped, options.maxChars);
+            shaped = truncatedRes.value;
+            truncated = truncatedRes.truncated;
+          }
+          record = {
+            url,
+            success: true,
+            data: shaped,
+            ...(truncated ? { truncated: true } : {}),
+          };
+          process.stderr.write(`[${currentCount}/${total}] Scraped: ${url}\n`);
+        }
+
+        await writeJsonlLine(JSON.stringify(record));
+      });
+    } finally {
+      await closeOutputStream();
+    }
+
+    if (total > 1) {
+      clearInteractSession();
+    }
+    process.stderr.write(
+      `\nCompleted: ${completedCount - errorCount}/${total} succeeded`
+    );
+    if (errorCount > 0) {
+      process.stderr.write(`, ${errorCount} failed`);
+    }
+    process.stderr.write('\n');
+
+    if (errorCount === total) {
+      process.exit(1);
+    }
     return;
   }
 
@@ -364,8 +668,12 @@ export async function handleMultiScrapeCommand(
 
   process.stderr.write(`Scraping ${total} URLs...\n`);
 
-  const promises = urls.map(async (url) => {
-    const scrapeOptions: ScrapeOptions = { ...options, url };
+  await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
+    const scrapeOptions: ScrapeOptions = {
+      ...options,
+      url,
+      skipInteractSession: total > 1,
+    };
     const result = await executeScrape(scrapeOptions);
 
     const currentCount = ++completedCount;
@@ -378,15 +686,24 @@ export async function handleMultiScrapeCommand(
       return;
     }
 
+    let dataToSave = result.data;
+    if (options.select && options.select.length > 0) {
+      dataToSave = selectFields(dataToSave, options.select);
+    }
+    if (options.maxChars !== undefined) {
+      dataToSave = truncateChars(dataToSave, options.maxChars).value;
+    }
+
     const filename = urlToFilename(url);
     const filepath = path.join(dir, filename);
-    const content = result.data?.markdown || JSON.stringify(result.data);
+    const content =
+      options.select?.length || options.json
+        ? JSON.stringify(dataToSave, null, options.pretty ? 2 : 0)
+        : dataToSave?.markdown || JSON.stringify(dataToSave);
     fs.writeFileSync(filepath, content, 'utf-8');
 
     process.stderr.write(`[${currentCount}/${total}] Saved: ${filepath}\n`);
   });
-
-  await Promise.all(promises);
 
   clearInteractSession();
   process.stderr.write(
