@@ -314,6 +314,15 @@ describe('handleInteractProfilesDelete', () => {
       'Profile name cannot be empty.'
     );
 
+    for (const dot of ['.', '..']) {
+      await handleInteractProfilesDelete(dot);
+      expect(exitSpy).toHaveBeenLastCalledWith(1);
+      expect(errorSpy).toHaveBeenLastCalledWith(
+        'Error:',
+        'Profile name cannot be "." or "..".'
+      );
+    }
+
     await handleInteractProfilesDelete('x'.repeat(129));
     expect(exitSpy).toHaveBeenLastCalledWith(1);
     expect(errorSpy).toHaveBeenLastCalledWith(
@@ -322,6 +331,26 @@ describe('handleInteractProfilesDelete', () => {
     );
 
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('omits Authorization header when using a custom apiUrl without an API key', async () => {
+    initializeConfig({
+      apiKey: undefined,
+      apiUrl: 'http://localhost:3002///',
+    });
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    });
+
+    await handleInteractProfilesDelete('local-profile');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe(
+      'http://localhost:3002/v2/interact/profiles/local-profile'
+    );
+    expect(init.headers).not.toHaveProperty('Authorization');
   });
 
   it('surfaces 404 and 409 server error messages cleanly', async () => {

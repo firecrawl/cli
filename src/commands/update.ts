@@ -8,7 +8,12 @@ import {
   updatesAutomatically,
 } from '../utils/auto-update';
 import { detectInstallChannel } from '../utils/install-channel';
-import { compareVersions, getLatestVersion } from '../utils/npm-registry';
+import { selectedManagedVersion } from '../utils/managed-paths';
+import {
+  compareVersions,
+  getLatestVersion,
+  isPrerelease,
+} from '../utils/npm-registry';
 
 export interface UpdateOptions {
   check?: boolean;
@@ -53,8 +58,12 @@ export async function handleUpdateCommand(
 
   if (options.check) {
     const channel = detectInstallChannel();
-    const currentVersion = packageJson.version;
-    const latest = await getLatestVersion('firecrawl-cli');
+    const currentVersion =
+      (!isPrerelease(packageJson.version) &&
+        channel.kind !== 'binary' &&
+        selectedManagedVersion(packageJson.version)) ||
+      packageJson.version;
+    const latest = await getLatestVersion(packageJson.name, 10_000);
 
     if (latest.unreachable || !latest.version) {
       if (options.json) {
@@ -75,7 +84,12 @@ export async function handleUpdateCommand(
       return;
     }
 
-    const updateAvailable = compareVersions(currentVersion, latest.version) < 0;
+    const currentIsPrerelease = isPrerelease(currentVersion);
+    const latestIsPrerelease = isPrerelease(latest.version);
+    const updateAvailable =
+      !currentIsPrerelease &&
+      !latestIsPrerelease &&
+      compareVersions(currentVersion, latest.version) < 0;
     const hint = updateHint(channel);
 
     if (options.json) {
@@ -94,6 +108,14 @@ export async function handleUpdateCommand(
     console.log(`Latest version:  ${latest.version}`);
     if (updateAvailable) {
       console.log(`Update available. ${hint}`);
+    } else if (currentIsPrerelease) {
+      console.log(
+        `firecrawl ${currentVersion} is a prerelease build and remains pinned.`
+      );
+    } else if (latestIsPrerelease) {
+      console.log(
+        'Latest release is a prerelease; leaving this installation unchanged.'
+      );
     } else {
       console.log('You are on the latest version.');
     }

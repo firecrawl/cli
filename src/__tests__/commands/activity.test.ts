@@ -72,9 +72,21 @@ describe('activity parsers and formatters', () => {
     }
   });
 
-  it('formats UTC timestamps cleanly', () => {
+  it('formats UTC timestamps cleanly, including ClickHouse naive UTC strings', () => {
     expect(formatUtcTimestamp('2026-12-18T04:05:09.123Z')).toBe(
       '2026-12-18 04:05:09 UTC'
+    );
+    expect(formatUtcTimestamp('2026-12-18 14:23:05.123')).toBe(
+      '2026-12-18 14:23:05 UTC'
+    );
+    expect(formatUtcTimestamp('2026-12-18 14:23:05')).toBe(
+      '2026-12-18 14:23:05 UTC'
+    );
+    expect(formatUtcTimestamp('2026-12-18T14:23:05.123')).toBe(
+      '2026-12-18 14:23:05 UTC'
+    );
+    expect(formatUtcTimestamp('2026-12-18T16:23:05.123+02:00')).toBe(
+      '2026-12-18 14:23:05 UTC'
     );
     expect(formatUtcTimestamp('')).toBe('-');
     expect(formatUtcTimestamp('not-a-date')).toBe('not-a-date');
@@ -546,5 +558,110 @@ describe('handleActivityCommand', () => {
       expect.stringContaining('firecrawl login')
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it('omits Authorization header when using custom apiUrl without an API key', async () => {
+    initializeConfig({
+      apiKey: undefined,
+      apiUrl: 'http://localhost:3002///',
+    });
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: [],
+        cursor: null,
+        has_more: false,
+      }),
+    });
+
+    const result = await executeActivity();
+    expect(result.success).toBe(true);
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://localhost:3002/v2/team/activity');
+    expect(init.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('preserves --endpoint and --limit in the pagination hint', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: SAMPLE_ITEMS,
+        cursor: 'page2-cursor',
+        has_more: true,
+      }),
+    });
+
+    await handleActivityCommand({ endpoint: 'SCRAPE', limit: 25 });
+
+    expect(stderrText).toContain(
+      'firecrawl activity --endpoint scrape --limit 25 --cursor page2-cursor'
+    );
+  });
+
+  it('uses initial --limit for snapshot and limit=100 for subsequent --follow polls', async () => {
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [SAMPLE_ITEMS[1]],
+          cursor: null,
+          has_more: false,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [SAMPLE_ITEMS[0], SAMPLE_ITEMS[1]],
+          cursor: null,
+          has_more: false,
+        }),
+      });
+
+    const controller = new AbortController();
+    let sleepCount = 0;
+    const fakeSleep = vi.fn(async () => {
+      sleepCount += 1;
+      if (sleepCount >= 2) controller.abort();
+    });
+
+    await handleActivityCommand({
+      follow: true,
+      limit: 5,
+      signal: controller.signal,
+      sleep: fakeSleep,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][0]).toContain('limit=5');
+    expect(mockFetch.mock.calls[1][0]).toContain('limit=100');
+  });
+
+  it('aborts in-flight fetch cleanly during --follow without logging errors', async () => {
+    const controller = new AbortController();
+    mockFetch.mockImplementationOnce(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            reject(
+              new DOMException('The operation was aborted.', 'AbortError')
+            );
+          });
+          controller.abort();
+        })
+    );
+
+    await handleActivityCommand({
+      follow: true,
+      signal: controller.signal,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
   });
 });

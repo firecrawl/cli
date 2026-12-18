@@ -7,6 +7,7 @@ import packageJson from '../../../package.json';
 import { handleUpdateCommand } from '../../commands/update';
 import * as autoUpdate from '../../utils/auto-update';
 import * as installChannel from '../../utils/install-channel';
+import * as managedPaths from '../../utils/managed-paths';
 import * as npmRegistry from '../../utils/npm-registry';
 
 vi.mock('../../utils/auto-update', () => ({
@@ -23,6 +24,10 @@ vi.mock('../../utils/install-channel', () => ({
     kind: 'npm',
     packageRoot: '/usr/local/lib/node_modules/firecrawl-cli',
   }),
+}));
+
+vi.mock('../../utils/managed-paths', () => ({
+  selectedManagedVersion: vi.fn().mockReturnValue(undefined),
 }));
 
 vi.mock('../../utils/npm-registry', async () => {
@@ -80,7 +85,10 @@ describe('handleUpdateCommand --check', () => {
 
     await handleUpdateCommand({ check: true });
 
-    expect(npmRegistry.getLatestVersion).toHaveBeenCalledWith('firecrawl-cli');
+    expect(npmRegistry.getLatestVersion).toHaveBeenCalledWith(
+      packageJson.name,
+      10_000
+    );
     expect(autoUpdate.updateNow).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
     expect(loggedLines).toEqual([
@@ -202,5 +210,60 @@ describe('handleUpdateCommand --check', () => {
     expect(process.exitCode).toBe(1);
     expect(errorLines[0]).toBe('--json can only be used with --check.');
     expect(autoUpdate.updateNow).not.toHaveBeenCalled();
+  });
+
+  it('uses selectedManagedVersion for non-binary installs so updated CLIs report up to date', async () => {
+    vi.mocked(installChannel.detectInstallChannel).mockReturnValue({
+      kind: 'npm',
+      packageRoot: '/usr/local/lib/node_modules/firecrawl-cli',
+    });
+    vi.mocked(managedPaths.selectedManagedVersion).mockReturnValue('99.0.0');
+    vi.mocked(npmRegistry.getLatestVersion).mockResolvedValue({
+      version: '99.0.0',
+      unreachable: false,
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+
+    expect(process.exitCode).toBeUndefined();
+    expect(JSON.parse(stdoutText)).toEqual({
+      currentVersion: '99.0.0',
+      latestVersion: '99.0.0',
+      updateAvailable: false,
+      installChannel: 'npm',
+    });
+  });
+
+  it('keeps prerelease latest or current versions pinned (updateAvailable: false)', async () => {
+    vi.mocked(managedPaths.selectedManagedVersion).mockReturnValue(undefined);
+    vi.mocked(npmRegistry.getLatestVersion).mockResolvedValue({
+      version: '99.0.0-beta.1',
+      unreachable: false,
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+    expect(JSON.parse(stdoutText)).toEqual({
+      currentVersion: packageJson.version,
+      latestVersion: '99.0.0-beta.1',
+      updateAvailable: false,
+      installChannel: 'npm',
+    });
+
+    stdoutText = '';
+    vi.mocked(managedPaths.selectedManagedVersion).mockReturnValue(
+      '98.0.0-rc.1'
+    );
+    vi.mocked(npmRegistry.getLatestVersion).mockResolvedValue({
+      version: '99.0.0',
+      unreachable: false,
+    });
+
+    await handleUpdateCommand({ check: true, json: true });
+    expect(JSON.parse(stdoutText)).toEqual({
+      currentVersion: '98.0.0-rc.1',
+      latestVersion: '99.0.0',
+      updateAvailable: false,
+      installChannel: 'npm',
+    });
   });
 });

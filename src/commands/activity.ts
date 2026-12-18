@@ -127,12 +127,29 @@ export function parseActivityInterval(value: string): number {
   return parsed;
 }
 
+const NAIVE_UTC_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
 /**
- * Format an ISO timestamp in UTC as `YYYY-MM-DD HH:MM:SS UTC`
+ * Parse a timestamp string as UTC. ClickHouse DateTime64 values arrive without
+ * a timezone suffix ("YYYY-MM-DD HH:MM:SS.mmm") and are UTC; parsing them
+ * directly with `new Date(...)` would interpret them in local time.
+ */
+export function parseUtcTimestamp(raw: string): Date {
+  const trimmed = raw.trim();
+  if (!trimmed) return new Date(NaN);
+  if (NAIVE_UTC_TIMESTAMP_RE.test(trimmed)) {
+    return new Date(`${trimmed.replace(' ', 'T')}Z`);
+  }
+  return new Date(trimmed);
+}
+
+/**
+ * Format a timestamp in UTC as `YYYY-MM-DD HH:MM:SS UTC`
  */
 export function formatUtcTimestamp(iso: string): string {
   if (!iso) return '-';
-  const date = new Date(iso);
+  const date = parseUtcTimestamp(iso);
   if (Number.isNaN(date.getTime())) return iso;
 
   const year = String(date.getUTCFullYear()).padStart(4, '0');
@@ -152,8 +169,8 @@ export function formatUtcTimestamp(iso: string): string {
 function orderChronologically(items: ActivityItem[]): ActivityItem[] {
   const reversed = [...items].reverse();
   return reversed.sort((a, b) => {
-    const ta = Date.parse(a.created_at);
-    const tb = Date.parse(b.created_at);
+    const ta = parseUtcTimestamp(a.created_at).getTime();
+    const tb = parseUtcTimestamp(b.created_at).getTime();
     if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
     return ta - tb;
   });
@@ -284,7 +301,7 @@ export async function executeActivity(
       options.apiUrl ||
       config.apiUrl ||
       'https://api.firecrawl.dev'
-    ).replace(/\/$/, '');
+    ).replace(/\/+$/, '');
 
     const params = new URLSearchParams();
     if (normalizedEndpoint) {
@@ -303,11 +320,12 @@ export async function executeActivity(
     const response = await apiFetch(url, {
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         'Content-Type': 'application/json',
         'X-Origin': 'cli',
         ...integrationHeaders(),
       },
+      signal: options.signal,
     });
 
     if (!response.ok) {
@@ -449,8 +467,16 @@ export async function handleActivityCommand(
   writeOutput(table, options.output, false);
 
   if (result.has_more && result.cursor) {
+    const hintParts = ['firecrawl activity'];
+    if (options.endpoint) {
+      hintParts.push(`--endpoint ${parseActivityEndpoint(options.endpoint)}`);
+    }
+    if (options.limit !== undefined) {
+      hintParts.push(`--limit ${options.limit}`);
+    }
+    hintParts.push(`--cursor ${result.cursor}`);
     process.stderr.write(
-      `${dim}More results available. Next page: firecrawl activity --cursor ${result.cursor}${reset}\n`
+      `${dim}More results available. Next page: ${hintParts.join(' ')}${reset}\n`
     );
   }
 }
@@ -498,12 +524,17 @@ async function runFollowLoop(
   };
 
   try {
+    if (controller.signal.aborted) return;
+
     const initial = await executeActivity({
       endpoint: options.endpoint,
       limit: options.limit,
       apiKey: options.apiKey,
       apiUrl: options.apiUrl,
+      signal: controller.signal,
     });
+
+    if (controller.signal.aborted) return;
 
     if (!initial.success) {
       console.error('Error:', initial.error);
@@ -523,10 +554,13 @@ async function runFollowLoop(
 
       const poll = await executeActivity({
         endpoint: options.endpoint,
-        limit: options.limit,
+        limit: 100,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
+        signal: controller.signal,
       });
+
+      if (controller.signal.aborted) break;
 
       if (!poll.success) {
         if (poll.isAuthError) {

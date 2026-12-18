@@ -260,13 +260,13 @@ function resolveAuthenticatedApiConfig(options: {
     options.apiUrl ||
     config.apiUrl ||
     'https://api.firecrawl.dev'
-  ).replace(/\/$/, '');
-  return { apiKey: apiKey!, apiUrl };
+  ).replace(/\/+$/, '');
+  return { apiKey, apiUrl };
 }
 
-function buildAuthenticatedHeaders(apiKey: string): Record<string, string> {
+function buildAuthenticatedHeaders(apiKey?: string): Record<string, string> {
   return {
-    Authorization: `Bearer ${apiKey}`,
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     'Content-Type': 'application/json',
     'X-Origin': 'cli',
     ...integrationHeaders(),
@@ -274,11 +274,15 @@ function buildAuthenticatedHeaders(apiKey: string): Record<string, string> {
 }
 
 /**
- * Validate a browser profile name locally (non-empty, 1..128 UTF-8 bytes).
+ * Validate a browser profile name locally (non-empty, 1..128 UTF-8 bytes,
+ * and not "." or ".." which URL normalization collapses out of the path).
  */
 export function validateProfileName(name: string): void {
   if (!name || name.trim().length === 0) {
     throw new Error('Profile name cannot be empty.');
+  }
+  if (name === '.' || name === '..') {
+    throw new Error('Profile name cannot be "." or "..".');
   }
   const byteLength = Buffer.byteLength(name, 'utf8');
   if (byteLength > MAX_PROFILE_NAME_BYTES) {

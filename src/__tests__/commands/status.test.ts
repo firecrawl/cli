@@ -199,4 +199,43 @@ describe('handleStatusCommand', () => {
     expect(joined).toContain('.firecrawl:');
     expect(joined).toContain('.gitignore:');
   });
+
+  it('reports authSource "flag" when authenticated via --api-key', async () => {
+    delete process.env.FIRECRAWL_API_KEY;
+    initializeConfig({ apiKey: undefined });
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          activeJobsInQueue: 0,
+          maxConcurrency: 5,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            remainingCredits: 100,
+            planCredits: 500,
+            billingPeriodStart: null,
+            billingPeriodEnd: null,
+          },
+        }),
+      });
+
+    await handleStatusCommand({
+      json: true,
+      apiKey: 'fc-cli-flag',
+      apiUrl: 'https://custom.firecrawl.dev///',
+    });
+
+    const parsed = JSON.parse(stdoutText);
+    expect(parsed.authenticated).toBe(true);
+    expect(parsed.authSource).toBe('flag');
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      'https://custom.firecrawl.dev/v2/team/queue-status'
+    );
+  });
 });

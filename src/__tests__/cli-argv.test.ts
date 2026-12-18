@@ -673,4 +673,53 @@ describe('CLI argv parsing', () => {
       json: true,
     });
   });
+
+  testWithBuiltCli(
+    'forwards -k/--api-key and --api-url identically for status --json and --status --json',
+    () => {
+      for (const args of [
+        [
+          '-k',
+          'fc-cli-key',
+          '--api-url',
+          'https://custom.example.com',
+          '--status',
+          '--json',
+        ],
+        [
+          '-k',
+          'fc-cli-key',
+          '--api-url',
+          'https://custom.example.com',
+          'status',
+          '--json',
+        ],
+        [
+          '--status',
+          '--api-key=fc-cli-key',
+          '--api-url=https://custom.example.com',
+          '--json',
+        ],
+      ]) {
+        const script = `
+          require('./dist/utils/update-notice').maybeShowUpdateNotice = async () => {};
+          require('./dist/utils/skill-update-notice').maybeShowSkillUpdateNotice = async () => {};
+          require('./dist/commands/status').handleStatusCommand = async (opts) => console.log(JSON.stringify(opts));
+          process.argv = [process.execPath, ${JSON.stringify(cliPath)}, ...${JSON.stringify(args)}];
+          require(${JSON.stringify(cliPath)});
+        `;
+        const result = spawnSync(process.execPath, ['-e', script], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+          env: { ...process.env, FIRECRAWL_NO_UPDATE_CHECK: '1' },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          json: true,
+          apiKey: 'fc-cli-key',
+          apiUrl: 'https://custom.example.com',
+        });
+      }
+    }
+  );
 });
