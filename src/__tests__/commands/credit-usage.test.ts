@@ -13,7 +13,11 @@ import {
   handleCreditUsageCommand,
   isHistoricalCreditUsageOptions,
 } from '../../commands/credit-usage';
-import { initializeConfig } from '../../utils/config';
+import {
+  initializeConfig,
+  resetConfig,
+  updateConfig,
+} from '../../utils/config';
 import { setupTest, teardownTest } from '../utils/mock-client';
 
 // Mock global fetch
@@ -585,7 +589,8 @@ describe('executeCreditUsageHistorical', () => {
     });
 
     it('omits Authorization header when using a custom API URL without an API key', async () => {
-      initializeConfig({
+      resetConfig();
+      updateConfig({
         apiKey: undefined,
         apiUrl: 'http://localhost:3002',
       });
@@ -694,6 +699,28 @@ describe('executeCreditUsageHistorical', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe(
         'Unexpected historical credit usage response: missing periods array.'
+      );
+    });
+
+    it('fails when a period is missing numeric creditsUsed and totalCredits', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          periods: [
+            {
+              startDate: '2026-11-01T00:00:00.000Z',
+              endDate: null,
+            },
+          ],
+        }),
+      });
+
+      const result = await executeCreditUsageHistorical({ historical: true });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        'Unexpected historical credit usage response: period is missing numeric creditsUsed.'
       );
     });
 

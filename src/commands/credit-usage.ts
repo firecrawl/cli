@@ -231,16 +231,25 @@ export async function executeCreditUsageHistorical(
     }
 
     const periods: HistoricalCreditPeriod[] = rawPeriods.map((entry: any) => {
+      const creditsUsed =
+        typeof entry?.creditsUsed === 'number' &&
+        Number.isFinite(entry.creditsUsed)
+          ? entry.creditsUsed
+          : typeof entry?.totalCredits === 'number' &&
+              Number.isFinite(entry.totalCredits)
+            ? entry.totalCredits
+            : null;
+      if (creditsUsed === null) {
+        throw new Error(
+          'Unexpected historical credit usage response: period is missing numeric creditsUsed.'
+        );
+      }
+
       const period: HistoricalCreditPeriod = {
         startDate:
           typeof entry?.startDate === 'string' ? entry.startDate : null,
         endDate: typeof entry?.endDate === 'string' ? entry.endDate : null,
-        creditsUsed:
-          typeof entry?.creditsUsed === 'number'
-            ? entry.creditsUsed
-            : typeof entry?.totalCredits === 'number'
-              ? entry.totalCredits
-              : 0,
+        creditsUsed,
       };
       if (entry?.apiKey !== undefined && entry?.apiKey !== null) {
         period.apiKey = String(entry.apiKey);
