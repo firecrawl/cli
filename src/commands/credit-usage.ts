@@ -218,11 +218,17 @@ export async function executeCreditUsageHistorical(
       );
     }
 
-    const rawPeriods: unknown[] = Array.isArray(result?.periods)
+    const rawPeriods = Array.isArray(result?.periods)
       ? result.periods
       : Array.isArray(result?.data?.periods)
         ? result.data.periods
-        : [];
+        : null;
+
+    if (rawPeriods === null) {
+      throw new Error(
+        'Unexpected historical credit usage response: missing periods array.'
+      );
+    }
 
     const periods: HistoricalCreditPeriod[] = rawPeriods.map((entry: any) => {
       const period: HistoricalCreditPeriod = {
@@ -255,16 +261,35 @@ export async function executeCreditUsageHistorical(
         ? rawNotice
         : undefined;
 
-    const needsCapabilityCheck =
-      options.bin === 'day' || Boolean(options.byEndpoint);
-    if (!notice && needsCapabilityCheck && responseBin !== requestedBin) {
+    const dayBinUnsupported = options.bin === 'day' && responseBin !== 'day';
+    const endpointSplitUnsupported =
+      Boolean(options.byEndpoint) &&
+      (responseBin !== requestedBin ||
+        (periods.length > 0 && !periods.some((p) => p.endpoint !== undefined)));
+    const apiKeySplitUnsupported =
+      Boolean(options.byApiKey) &&
+      periods.length > 0 &&
+      !periods.some((p) => p.apiKey !== undefined);
+
+    if (!notice) {
       const unavailable = [
-        options.byEndpoint && 'the endpoint split',
-        options.bin === 'day' && 'daily periods',
+        endpointSplitUnsupported && 'the endpoint split',
+        apiKeySplitUnsupported && 'the API key split',
+        dayBinUnsupported && 'daily periods',
       ]
         .filter(Boolean)
         .join(' and ');
-      notice = `This API does not support ${unavailable} yet, so these periods are calendar-month totals${options.byApiKey ? ' per API key' : ''}.`;
+      if (unavailable) {
+        const periodDescription =
+          responseBin === 'day' ? 'daily totals' : 'calendar-month totals';
+        const splitSuffix =
+          options.byApiKey && !apiKeySplitUnsupported
+            ? ' per API key'
+            : options.byEndpoint && !endpointSplitUnsupported
+              ? ' per endpoint'
+              : '';
+        notice = `This API does not support ${unavailable} yet, so these periods are ${periodDescription}${splitSuffix}.`;
+      }
     }
 
     const data: CreditUsageHistoricalData = {

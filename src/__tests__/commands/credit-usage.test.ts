@@ -612,6 +612,7 @@ describe('executeCreditUsageHistorical', () => {
             {
               startDate: '2026-11-01T00:00:00.000Z',
               endDate: null,
+              apiKey: 'Default',
               creditsUsed: 900,
             },
           ],
@@ -627,6 +628,72 @@ describe('executeCreditUsageHistorical', () => {
       expect(result.data?.bin).toBeUndefined();
       expect(result.data?.notice).toBe(
         'This API does not support daily periods yet, so these periods are calendar-month totals per API key.'
+      );
+    });
+
+    it('adds a notice when --by-endpoint is ignored even if the API echoes bin', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          bin: 'day',
+          periods: [
+            {
+              startDate: '2026-12-18T00:00:00.000Z',
+              endDate: null,
+              creditsUsed: 300,
+            },
+          ],
+        }),
+      });
+
+      const result = await executeCreditUsageHistorical({
+        bin: 'day',
+        byEndpoint: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data?.notice).toBe(
+        'This API does not support the endpoint split yet, so these periods are daily totals.'
+      );
+    });
+
+    it('adds a notice when --by-api-key is ignored on non-empty periods', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          periods: [
+            {
+              startDate: '2026-11-01T00:00:00.000Z',
+              endDate: null,
+              creditsUsed: 900,
+            },
+          ],
+        }),
+      });
+
+      const result = await executeCreditUsageHistorical({
+        byApiKey: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data?.notice).toBe(
+        'This API does not support the API key split yet, so these periods are calendar-month totals.'
+      );
+    });
+
+    it('fails when the response omits the periods array', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({ success: true }),
+      });
+
+      const result = await executeCreditUsageHistorical({ historical: true });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        'Unexpected historical credit usage response: missing periods array.'
       );
     });
 
