@@ -16,6 +16,7 @@ describe('CLI compatibility aliases', { timeout: 30000 }, () => {
       global.fetch = () => { throw new Error('Unexpected network request'); };
       const print = (value) => console.log(JSON.stringify(value));
       require('./dist/commands/credit-usage').handleCreditUsageCommand = print;
+      require('./dist/commands/activity').handleActivityCommand = print;
       require('./dist/commands/alexandria').handleAlexandria = (calls, options) => print({ calls, options });
       const scrape = require('./dist/commands/scrape');
       scrape.handleScrapeCommand = print;
@@ -49,6 +50,48 @@ describe('CLI compatibility aliases', { timeout: 30000 }, () => {
       expect(alias.stdout).toBe(canonical.stdout);
       expect(alias.stdout).toContain('AUTH_CHECK');
       expect(alias.stdout).toContain('"output":"credits.json"');
+    }
+  );
+
+  testWithBuiltCli('logs preserves activity options and authentication', () => {
+    const flags = [
+      '--endpoint',
+      'scrape',
+      '--limit',
+      '25',
+      '--json',
+      '--pretty',
+      '-o',
+      'activity.json',
+    ];
+    const canonical = run(['activity', ...flags]);
+    const alias = run(['logs', ...flags]);
+    expect(alias.status, alias.stderr).toBe(0);
+    expect(alias.stdout).toBe(canonical.stdout);
+    expect(alias.stdout).toContain('AUTH_CHECK');
+    expect(alias.stdout).toContain('"endpoint":"scrape"');
+    expect(alias.stdout).toContain('"limit":25');
+    expect(alias.stdout).toContain('"output":"activity.json"');
+  });
+
+  testWithBuiltCli(
+    'status --json and --status --json produce identical valid JSON without login',
+    () => {
+      const canonical = run(['--status', '--json', '--pretty']);
+      const alias = run(['status', '--json', '--pretty']);
+      expect(canonical.status, canonical.stderr).toBe(0);
+      expect(alias.status, alias.stderr).toBe(0);
+      expect(alias.stdout).toBe(canonical.stdout);
+      expect(alias.stdout).not.toContain('AUTH_CHECK');
+      const parsed = JSON.parse(alias.stdout);
+      expect(parsed).toMatchObject({
+        authenticated: false,
+        authSource: 'none',
+        local: expect.objectContaining({
+          firecrawlDirExists: expect.any(Boolean),
+          gitignoreExists: expect.any(Boolean),
+        }),
+      });
     }
   );
 

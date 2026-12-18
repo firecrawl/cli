@@ -137,7 +137,7 @@ export const LOGIN_GUIDANCE =
  * Check if using a custom (non-cloud) API URL
  */
 export function isCustomApiUrl(apiUrl?: string): boolean {
-  const url = apiUrl || globalConfig.apiUrl;
+  const url = (apiUrl || globalConfig.apiUrl)?.trim().replace(/\/+$/, '');
   return !!url && url !== DEFAULT_API_URL;
 }
 

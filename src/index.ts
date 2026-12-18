@@ -64,7 +64,19 @@ import {
   handleBrowserClose,
   handleBrowserQuickExecute,
 } from './commands/browser';
-import { handleInteractExecute, handleInteractStop } from './commands/interact';
+import {
+  ACTIVITY_ENDPOINTS,
+  handleActivityCommand,
+  parseActivityEndpoint,
+  parseActivityInterval,
+  parseActivityLimit,
+} from './commands/activity';
+import {
+  handleInteractExecute,
+  handleInteractStop,
+  handleInteractProfilesList,
+  handleInteractProfilesDelete,
+} from './commands/interact';
 import { handleVersionCommand } from './commands/version';
 import { handleLoginCommand } from './commands/login';
 import { handleLogoutCommand } from './commands/logout';
@@ -135,6 +147,8 @@ const AUTH_REQUIRED_COMMANDS = [
   'agent',
   'browser',
   'credit-usage',
+  'activity',
+  'logs',
   'monitor',
 ];
 
@@ -358,6 +372,30 @@ function shouldShowGlobalStatus(args: string[]): boolean {
   }
 
   return !commandSet.has(command);
+}
+
+function extractGlobalStatusArgs(args: string[]): {
+  apiKey?: string;
+  apiUrl?: string;
+} {
+  let apiKey: string | undefined;
+  let apiUrl: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if ((arg === '-k' || arg === '--api-key') && args[i + 1] !== undefined) {
+      apiKey = args[++i];
+    } else if (arg.startsWith('--api-key=')) {
+      apiKey = arg.slice('--api-key='.length);
+    } else if (arg.startsWith('-k=')) {
+      apiKey = arg.slice('-k='.length);
+    } else if (arg === '--api-url' && args[i + 1] !== undefined) {
+      apiUrl = args[++i];
+    } else if (arg.startsWith('--api-url=')) {
+      apiUrl = arg.slice('--api-url='.length);
+    }
+  }
+  return { apiKey, apiUrl };
 }
 
 const program = new Command();
@@ -2735,6 +2773,8 @@ Explicit subcommands:
   $ firecrawl browser execute "open https://example.com"
   $ firecrawl browser list active
   $ firecrawl browser close
+  $ firecrawl browser profiles
+  $ firecrawl browser profiles delete <name>
 
   By default, commands are sent to agent-browser (pre-installed in every sandbox).
   Use --python or --node to run Playwright code instead.
@@ -2976,7 +3016,125 @@ Examples:
       });
     });
 
+  browserCmd.addCommand(createProfilesCommand('browser'));
+
   return browserCmd;
+}
+
+async function ensureProfilesAuthenticated(options: {
+  apiKey?: string;
+  apiUrl?: string;
+}): Promise<void> {
+  if (options.apiKey) {
+    updateConfig({ apiKey: options.apiKey });
+  }
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (normalizedApiUrl) {
+    updateConfig({ apiUrl: normalizedApiUrl });
+  }
+  const { isCustomApiUrl } = await import('./utils/config');
+  if (!isCustomApiUrl(normalizedApiUrl)) {
+    await ensureAuthenticated();
+  }
+}
+
+function createProfilesCommand(parentName: 'interact' | 'browser'): Command {
+  const profilesCmd = new Command('profiles')
+    .description('Manage saved browser profiles')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option('--jsonl', 'Output one JSON object per profile per line', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .addHelpText(
+      'after',
+      `
+Examples:
+  $ firecrawl ${parentName} profiles
+  $ firecrawl ${parentName} profiles list --json --pretty
+  $ firecrawl ${parentName} profiles delete my-profile
+`
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesList({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+      });
+    });
+
+  profilesCmd
+    .command('list')
+    .description('List saved browser profiles')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option('--jsonl', 'Output one JSON object per profile per line', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesList({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+      });
+    });
+
+  profilesCmd
+    .command('delete')
+    .description('Delete a saved browser profile')
+    .argument('<name>', 'Name of the profile to delete')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .action(async (name: string, _opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesDelete(name, {
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        pretty: options.pretty,
+      });
+    });
+
+  return profilesCmd;
 }
 
 /**
@@ -3036,6 +3194,11 @@ function createInteractCommand(): Command {
     $ firecrawl interact -c "await page.title()"
     $ firecrawl interact -c "print(await page.title())" --python
     $ firecrawl interact -c "snapshot" --bash
+
+  Saved browser profiles:
+
+    $ firecrawl interact profiles
+    $ firecrawl interact profiles delete my-profile
 `
     )
     .action(async (positionalArgs: string[], options) => {
@@ -3139,7 +3302,79 @@ Examples:
       });
     });
 
+  interactCmd.addCommand(createProfilesCommand('interact'));
+
   return interactCmd;
+}
+
+/**
+ * Create and configure the activity command (alias: logs)
+ */
+function createActivityCommand(): Command {
+  return new Command('activity')
+    .alias('logs')
+    .description('View recent team API activity (last 24 hours)')
+    .option(
+      '--endpoint <endpoint>',
+      `Filter by endpoint (${ACTIVITY_ENDPOINTS.join(', ')})`,
+      parseActivityEndpoint
+    )
+    .option(
+      '--limit <number>',
+      'Maximum number of items to return (1-100, default: 50)',
+      parseActivityLimit
+    )
+    .option('--cursor <cursor>', 'Pagination cursor from a previous response')
+    .option('--follow', 'Poll continuously for new activity items', false)
+    .option(
+      '--interval <seconds>',
+      'Poll interval in seconds for --follow (1-300, default: 10)',
+      parseActivityInterval
+    )
+    .option('--json', 'Output API response as JSON', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON object per activity item per line',
+      false
+    )
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .addHelpText(
+      'after',
+      `
+Examples:
+  $ firecrawl activity
+  $ firecrawl logs --endpoint scrape --limit 20
+  $ firecrawl activity --follow --interval 5
+  $ firecrawl activity --follow --jsonl
+  $ firecrawl activity --cursor <cursor>
+`
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await handleActivityCommand({
+        endpoint: options.endpoint,
+        limit: options.limit,
+        cursor: options.cursor,
+        follow: options.follow,
+        interval: options.interval,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+        output: options.output,
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+      });
+    });
 }
 
 // Add core commands to main program
@@ -3425,9 +3660,28 @@ program
   .description(
     'Show version, auth status, concurrency, and credits (same as --status)'
   )
-  .action(async () => {
-    await handleStatusCommand();
+  .option(
+    '-k, --api-key <key>',
+    'Firecrawl API key (overrides global --api-key)'
+  )
+  .option('--api-url <url>', 'API URL (overrides global --api-url)')
+  .option('--json', 'Output as JSON format', false)
+  .option(
+    '--pretty',
+    'Pretty print JSON output (only applies with --json)',
+    false
+  )
+  .action(async (_options, command) => {
+    const opts = command.optsWithGlobals();
+    await handleStatusCommand({
+      json: opts.json,
+      pretty: opts.pretty,
+      apiKey: opts.apiKey,
+      apiUrl: opts.apiUrl,
+    });
   });
+
+program.addCommand(createActivityCommand());
 
 const creditUsageCmd = program
   .command('credit-usage')
@@ -3579,6 +3833,12 @@ Exits 1 if any check fails.
 program
   .command('update')
   .description('Update the Firecrawl CLI to the latest release')
+  .option(
+    '--check',
+    'Check whether a newer CLI version is available without updating',
+    false
+  )
+  .option('--json', 'Output check result as JSON (with --check)', false)
   .option('--enable-auto', 'Turn automatic background updates on')
   .option('--disable-auto', 'Turn automatic background updates off')
   .option(
@@ -3624,7 +3884,13 @@ async function main() {
 
   // Handle --status flag
   if (args.includes('--status') && shouldShowGlobalStatus(args)) {
-    await handleStatusCommand();
+    const statusArgs = extractGlobalStatusArgs(args);
+    await handleStatusCommand({
+      json: args.includes('--json'),
+      pretty: args.includes('--pretty'),
+      apiKey: statusArgs.apiKey,
+      apiUrl: statusArgs.apiUrl,
+    });
     return;
   }
 

@@ -15,7 +15,7 @@ Run `firecrawl --help` or `firecrawl <command> --help` for full option details. 
 
 ## Prerequisites
 
-Check with `firecrawl --status` (shows auth state, concurrency limit, and remaining credits). For install, authentication (including the keyless free tier), and setup verification, see [rules/install.md](rules/install.md). For output handling guidelines, see [rules/security.md](rules/security.md).
+Check with `firecrawl --status` (or `firecrawl status --json` for machine-readable output showing auth state and local cache status, plus concurrency limit and remaining credits when authenticated). For install, authentication (including the keyless free tier), and setup verification, see [rules/install.md](rules/install.md). For output handling guidelines, see [rules/security.md](rules/security.md).
 
 ## Workflow
 
@@ -162,11 +162,18 @@ wait
 
 For interact, scrape multiple pages and interact with each independently using their scrape IDs.
 
-## Credit Usage
+## Credit Usage, Activity, Profiles, and Updates
 
 ```bash
 firecrawl credit-usage
 firecrawl credit-usage --json --pretty -o .firecrawl/credits.json
 firecrawl credit-usage history
 firecrawl credit-usage history --bin day --by-endpoint --json
+firecrawl activity --endpoint scrape --limit 20
+# --follow polls indefinitely; always bound it or stop it explicitly:
+timeout 30 firecrawl logs --follow --jsonl
+firecrawl interact profiles
+# Only when the user explicitly asks to delete this profile (irreversible, no confirmation prompt):
+firecrawl interact profiles delete my-profile
+firecrawl update --check --json
 ```
