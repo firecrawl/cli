@@ -2,7 +2,7 @@
  * Stdin URL reading helpers for Unix pipe workflows.
  */
 
-import { normalizeUrl } from './url';
+import { isUrl, normalizeUrl } from './url';
 
 /**
  * Parse newline-separated URLs from text, ignoring blank lines and # comments.
@@ -15,7 +15,7 @@ export function parseUrlLines(content: string): string[] {
 }
 
 /**
- * Read newline-separated URLs from a readable stream (defaults to process.stdin).
+ * Read and validate newline-separated URLs from a readable stream (defaults to process.stdin).
  */
 export async function readUrlsFromStream(
   stream: NodeJS.ReadableStream = process.stdin
@@ -29,7 +29,13 @@ export async function readUrlsFromStream(
     );
   }
   const raw = Buffer.concat(chunks).toString('utf-8');
-  return parseUrlLines(raw);
+  const lines = parseUrlLines(raw);
+  for (const line of lines) {
+    if (!isUrl(line)) {
+      throw new Error(`Invalid URL on stdin: ${line}`);
+    }
+  }
+  return lines;
 }
 
 /**

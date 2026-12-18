@@ -670,5 +670,19 @@ describe('executeBatchScrape', () => {
       expect(mockClient.getBatchScrapeStatus).not.toHaveBeenCalled();
       expect(mockClient.cancelBatchScrape).not.toHaveBeenCalled();
     });
+
+    it('rejects non-URL lines on stdin while still allowing positional localhost inputs', async () => {
+      const badStream = Readable.from([
+        'https://valid.example.com\nnot a valid url\n',
+      ]);
+      await expect(
+        collectBatchScrapeUrlsAsync([], { stdin: true, stdinStream: badStream })
+      ).rejects.toThrow('Invalid URL on stdin: not a valid url');
+
+      const positional = await collectBatchScrapeUrlsAsync(['localhost:3000'], {
+        stdin: false,
+      });
+      expect(positional).toEqual(['https://localhost:3000']);
+    });
   });
 });

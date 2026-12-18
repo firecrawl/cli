@@ -1239,13 +1239,13 @@ describe('executeSearch', () => {
       await handleSearchCommand({ query: 'pipe test', urls: true });
 
       expect(writtenOutput()).toBe(
-        [
+        `${[
           'https://a.com',
           'https://b.com',
           'https://news.com/1',
           'https://img.com/page',
           'https://arxiv.org/abs/1234.5678',
-        ].join('\n')
+        ].join('\n')}\n`
       );
     });
 
@@ -1297,7 +1297,10 @@ describe('executeSearch', () => {
         maxChars: 10,
       });
 
-      const lines = writtenOutput()
+      const raw = writtenOutput();
+      expect(raw.endsWith('\n')).toBe(true);
+      const lines = raw
+        .trimEnd()
         .split('\n')
         .map((l) => JSON.parse(l));
       expect(lines).toEqual([
@@ -1507,6 +1510,45 @@ describe('executeSearch', () => {
           process.env.FIRECRAWL_API_KEY = prevEnv;
         }
       }
+    });
+
+    it('includes additionalResults in --jsonl output with trailing newline and applies select/maxChars', async () => {
+      mockHttpPost.mockResolvedValue(
+        mockSearchResponse({
+          web: [{ url: 'https://example.com', title: 'Example' }],
+          additionalResults: [
+            {
+              type: 'company',
+              title: 'Firecrawl',
+              url: 'https://firecrawl.dev',
+              summary: 'Long enrichment summary text here',
+              data: { employees: 50 },
+            },
+          ],
+        })
+      );
+
+      await handleSearchCommand({
+        query: 'firecrawl',
+        jsonl: true,
+        select: ['source', 'title', 'summary'],
+        maxChars: 10,
+      });
+
+      const raw = writtenOutput();
+      expect(raw.endsWith('\n')).toBe(true);
+      const records = raw
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(records).toEqual([
+        { source: 'web', title: 'Example' },
+        {
+          source: 'additionalResults',
+          title: 'Firecrawl',
+          summary: 'Long enric',
+        },
+      ]);
     });
   });
 });

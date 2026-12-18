@@ -468,6 +468,8 @@ export function collectSearchJsonlRecords(
     records.push({ source: 'papers', ...item });
   for (const item of data.tools ?? [])
     records.push({ source: 'alexandria', ...item });
+  for (const item of data.additionalResults ?? [])
+    records.push({ source: 'additionalResults', ...item });
 
   return records.map((record) => {
     let shaped: unknown = record;
@@ -663,6 +665,11 @@ function formatSearchReadable(
       }
       if (Array.isArray(result.authors) && result.authors.length > 0) {
         lines.push(`  Authors: ${result.authors.join(', ')}`);
+      } else if (
+        typeof result.authors === 'string' &&
+        result.authors.trim().length > 0
+      ) {
+        lines.push(`  Authors: ${result.authors.trim()}`);
       }
       const published =
         result.createdDate ||
@@ -812,7 +819,8 @@ export async function handleSearchCommand(
   // --urls mode: emit one deduplicated URL per line for Unix piping
   if (options.urls) {
     const urls = collectSearchUrls(result.data);
-    writeOutput(urls.join('\n'), options.output, !!options.output);
+    const content = urls.length > 0 ? `${urls.join('\n')}\n` : '';
+    writeOutput(content, options.output, !!options.output);
     return;
   }
 
@@ -822,7 +830,10 @@ export async function handleSearchCommand(
       select: options.select,
       maxChars: options.maxChars,
     });
-    const content = records.map((record) => JSON.stringify(record)).join('\n');
+    const content =
+      records.length > 0
+        ? `${records.map((record) => JSON.stringify(record)).join('\n')}\n`
+        : '';
     writeOutput(content, options.output, !!options.output);
     return;
   }

@@ -32,13 +32,17 @@ describe('parseSelectFields', () => {
 
   it('rejects empty input or empty field items', () => {
     for (const raw of ['', '   ', ',', 'title,', ',url', 'title,,url']) {
-      expect(() => parseSelectFields(raw)).toThrow();
+      expect(() => parseSelectFields(raw)).toThrow(
+        /requires at least one|cannot be empty/i
+      );
     }
   });
 
   it('rejects empty or whitespace path segments', () => {
     for (const raw of ['.title', 'title.', 'a..b', 'a. .b', 'a .b']) {
-      expect(() => parseSelectFields(raw)).toThrow();
+      expect(() => parseSelectFields(raw)).toThrow(
+        /empty or whitespace segment/i
+      );
     }
   });
 
@@ -244,6 +248,18 @@ describe('truncateChars', () => {
       value: record,
       truncated: false,
     });
+  });
+
+  it('preserves own __proto__ properties without losing them or re-parenting the object', () => {
+    const input = JSON.parse('{"__proto__":{"markdown":"0123456789"},"ok":1}');
+    const res = truncateChars(input, 4);
+    expect(res.truncated).toBe(true);
+    const out = res.value as Record<string, unknown>;
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(out, '__proto__')).toBe(true);
+    expect(JSON.stringify(out)).toBe(
+      '{"__proto__":{"markdown":"0123"},"ok":1}'
+    );
   });
 
   it('rejects non-positive maxChars', () => {

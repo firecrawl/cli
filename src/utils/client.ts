@@ -50,8 +50,14 @@ export function validateKeylessOverride(options: {
  * Keyless free tier: scrape and search work without an API key against the
  * Firecrawl cloud (rate-limited per IP). The cloud only grants this when NO
  * Authorization header is sent, so these requests bypass the SDK — which always
- * attaches a Bearer header — and post directly. Only applies to the cloud
- * default URL; a custom/self-hosted URL keeps its existing optional-auth path.
+ * attaches a Bearer header — and post directly.
+ *
+ * When `forceKeyless` is false/omitted, keyless mode only applies when no API
+ * key is available and the target is the cloud default URL; a custom/self-hosted
+ * URL keeps its existing optional-auth path. Passing `forceKeyless: true`
+ * bypasses both the credential check and custom-URL check, so callers must
+ * validate against custom URLs (e.g. via `validateKeylessOverride`) and route
+ * requests to the cloud URL themselves.
  */
 export function isKeylessMode(
   apiKey?: string,

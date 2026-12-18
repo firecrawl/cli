@@ -696,5 +696,27 @@ describe('Output Utilities', () => {
         metadata: { title: 'Home' },
       });
     });
+
+    it('should terminate JSONL file output with a trailing newline', () => {
+      vi.mocked(fs.existsSync).mockReturnValue(true);
+
+      handleScrapeOutput(
+        {
+          success: true,
+          data: { markdown: '# Home' },
+        },
+        ['markdown'],
+        '/output/result.jsonl',
+        false,
+        false,
+        { jsonl: true }
+      );
+
+      expect(fs.writeFileSync).toHaveBeenCalledWith(
+        '/output/result.jsonl',
+        `${JSON.stringify({ markdown: '# Home' })}\n`,
+        'utf-8'
+      );
+    });
   });
 });

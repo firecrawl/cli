@@ -826,5 +826,64 @@ describe('executeCrawl', () => {
       expect(mockClient.startCrawl).not.toHaveBeenCalled();
       expect(mockClient.getCrawlStatus).not.toHaveBeenCalled();
     });
+
+    it('redacts sensitive header values in webhook and scrapeOptions on dry-run without mutating options', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      const webhook = {
+        url: 'https://hooks.example.com/crawl',
+        headers: {
+          Authorization: 'Bearer top-secret-token',
+          'X-Webhook-Secret': 'whsec_12345',
+          'X-Trace-Id': 'trace-42',
+        },
+      };
+      const scrapeOptions = {
+        headers: {
+          Cookie: 'session=secret-cookie',
+          'X-API-Key': 'key-secret',
+          'Accept-Language': 'en-US',
+        },
+      };
+
+      try {
+        await handleCrawlCommand({
+          urlOrJobId: 'https://example.com',
+          webhook: webhook as any,
+          scrapeOptions: scrapeOptions as any,
+          dryRun: true,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      const raw = chunks.join('');
+      expect(raw).not.toContain('top-secret-token');
+      expect(raw).not.toContain('whsec_12345');
+      expect(raw).not.toContain('secret-cookie');
+      expect(raw).not.toContain('key-secret');
+
+      const preview = JSON.parse(raw);
+      expect(preview.body.webhook.headers).toEqual({
+        Authorization: '[REDACTED]',
+        'X-Webhook-Secret': '[REDACTED]',
+        'X-Trace-Id': 'trace-42',
+      });
+      expect(preview.body.scrapeOptions.headers).toEqual({
+        Cookie: '[REDACTED]',
+        'X-API-Key': '[REDACTED]',
+        'Accept-Language': 'en-US',
+      });
+
+      // Original caller objects were not mutated
+      expect(webhook.headers.Authorization).toBe('Bearer top-secret-token');
+      expect(scrapeOptions.headers.Cookie).toBe('session=secret-cookie');
+    });
   });
 });

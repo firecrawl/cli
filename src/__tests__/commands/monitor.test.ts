@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   buildCreateBody,
@@ -197,6 +200,21 @@ describe('monitor command helpers', () => {
         method: 'POST',
         url: 'https://api.firecrawl.dev/v2/monitor/mon_123/run',
       });
+
+      const dir = mkdtempSync(join(tmpdir(), 'monitor-dry-run-'));
+      try {
+        const arrayFile = join(dir, 'array.json');
+        writeFileSync(arrayFile, JSON.stringify(['not-a-plain-object']));
+        const arrayUpdate = await runMonitor([
+          'update',
+          'mon_123',
+          arrayFile,
+          '--dry-run',
+        ]);
+        expect(arrayUpdate.body).toEqual(['not-a-plain-object']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
 
       expect(fetchMock).not.toHaveBeenCalled();
     });

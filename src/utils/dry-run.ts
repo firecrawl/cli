@@ -12,6 +12,44 @@ import {
 import { writeOutput } from './output';
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
+const REDACTED_VALUE = '[REDACTED]';
+const SENSITIVE_HEADER_PATTERN =
+  /(^|[-_])(auth|authorization|token|secret|password|passwd|cookie|api[-_]?key|credential|signature)($|[-_])/i;
+
+function redactHeaderMap(
+  headers: Record<string, unknown>
+): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    sanitized[key] = SENSITIVE_HEADER_PATTERN.test(key)
+      ? REDACTED_VALUE
+      : value;
+  }
+  return sanitized;
+}
+
+function redactPreviewBody(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactPreviewBody(item));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (
+        key.toLowerCase() === 'headers' &&
+        val &&
+        typeof val === 'object' &&
+        !Array.isArray(val)
+      ) {
+        out[key] = redactHeaderMap(val as Record<string, unknown>);
+      } else {
+        out[key] = redactPreviewBody(val);
+      }
+    }
+    return out;
+  }
+  return value;
+}
 
 export type DryRunAuthMode = 'keyless' | 'api-key' | 'oauth' | 'none';
 
@@ -85,10 +123,10 @@ export function buildDryRunPreview(
     auth: resolveDryRunAuth(ctx),
   };
   if (headers && Object.keys(headers).length > 0) {
-    preview.headers = headers;
+    preview.headers = redactHeaderMap(headers) as Record<string, string>;
   }
   if (body !== undefined) {
-    preview.body = body;
+    preview.body = redactPreviewBody(body);
   }
   return preview;
 }

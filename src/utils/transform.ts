@@ -220,16 +220,27 @@ function truncateNode(
     let truncated = false;
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+      let nextVal: unknown;
       if (typeof val === 'string' && TRUNCATABLE_FIELDS.has(key)) {
         const res = truncateString(val, maxChars);
         if (res.truncated) truncated = true;
-        out[key] = res.value;
+        nextVal = res.value;
       } else if (typeof val === 'object' && val !== null) {
         const res = truncateNode(val, maxChars, key);
         if (res.truncated) truncated = true;
-        out[key] = res.value;
+        nextVal = res.value;
       } else {
-        out[key] = val;
+        nextVal = val;
+      }
+      if (key === '__proto__') {
+        Object.defineProperty(out, key, {
+          value: nextVal,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        out[key] = nextVal;
       }
     }
     return { value: out, truncated };

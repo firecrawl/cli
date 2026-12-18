@@ -285,6 +285,9 @@ export function handleScrapeOutput(
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     }
+    if (useJsonl && jsonContent.length > 0 && !jsonContent.endsWith('\n')) {
+      jsonContent += '\n';
+    }
     writeOutput(jsonContent, outputPath, !!outputPath);
     return;
   }

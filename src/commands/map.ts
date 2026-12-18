@@ -135,7 +135,8 @@ export async function handleMapCommand(options: MapOptions): Promise<void> {
       const record = hasSelect ? selectFields(link, options.select!) : link;
       return JSON.stringify(record);
     });
-    writeOutput(lines.join('\n'), options.output, !!options.output);
+    const content = lines.length > 0 ? `${lines.join('\n')}\n` : '';
+    writeOutput(content, options.output, !!options.output);
     return;
   }
 

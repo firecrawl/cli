@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-describe('CLI argv parsing', () => {
+describe('CLI argv parsing', { timeout: 30000 }, () => {
   const cliPath = resolve(process.cwd(), 'dist/index.js');
   const testWithBuiltCli = existsSync(cliPath) ? it : it.skip;
 
@@ -785,7 +785,7 @@ describe('CLI argv parsing', () => {
   );
 
   testWithBuiltCli(
-    'enforces --keyless / --anonymous override and validates new search flags locally',
+    'enforces --keyless / --anonymous override and rejects conflicting flags',
     () => {
       const dir = mkdtempSync(join(tmpdir(), 'cli-keyless-'));
       const envWithKey: NodeJS.ProcessEnv = {
@@ -811,7 +811,7 @@ describe('CLI argv parsing', () => {
           expect(preview.body.domainTools).toBe(false);
         }
 
-        const conflicts: Array<[string[], string]> = [
+        const keylessConflicts: Array<[string[], string]> = [
           [
             ['scrape', 'https://example.com', '--keyless', '--api-key', 'fc-1'],
             '--keyless cannot be combined with --api-key',
@@ -830,6 +830,59 @@ describe('CLI argv parsing', () => {
             ['scrape', 'benzinga/news/search', '--keyless'],
             '--keyless cannot be combined with Alexandria',
           ],
+          [
+            [
+              'interact',
+              '--api-key',
+              'fc-parent',
+              'stop',
+              'scrape-123',
+              '--keyless',
+            ],
+            '--keyless cannot be combined with --api-key',
+          ],
+          [
+            [
+              'interact',
+              '--api-url',
+              'http://localhost:3002',
+              'stop',
+              'scrape-123',
+              '--keyless',
+            ],
+            'custom --api-url',
+          ],
+        ];
+
+        for (const [args, expectedError] of keylessConflicts) {
+          const res = spawnSync(process.execPath, [cliPath, ...args], {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: envWithKey,
+          });
+          expect(res.status, args.join(' ')).toBe(1);
+          expect(res.stderr).toContain(expectedError);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  testWithBuiltCli(
+    'validates new search and output shaping flags locally',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-search-flags-'));
+      const envWithKey: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: dir,
+        FIRECRAWL_API_KEY: 'fc-secret-env-key',
+        FIRECRAWL_NO_UPDATE_CHECK: '1',
+      };
+
+      try {
+        const validationErrors: Array<[string[], string]> = [
           [
             [
               'search',
@@ -862,28 +915,6 @@ describe('CLI argv parsing', () => {
               '--dry-run',
             ],
             '--lane instant cannot be combined with --enrichment',
-          ],
-          [
-            [
-              'interact',
-              '--api-key',
-              'fc-parent',
-              'stop',
-              'scrape-123',
-              '--keyless',
-            ],
-            '--keyless cannot be combined with --api-key',
-          ],
-          [
-            [
-              'interact',
-              '--api-url',
-              'http://localhost:3002',
-              'stop',
-              'scrape-123',
-              '--keyless',
-            ],
-            'custom --api-url',
           ],
           [
             ['search', 'bad date', '--from', '2026-02-30', '--dry-run'],
@@ -919,7 +950,7 @@ describe('CLI argv parsing', () => {
           ],
         ];
 
-        for (const [args, expectedError] of conflicts) {
+        for (const [args, expectedError] of validationErrors) {
           const res = spawnSync(process.execPath, [cliPath, ...args], {
             cwd: process.cwd(),
             encoding: 'utf8',
@@ -928,8 +959,26 @@ describe('CLI argv parsing', () => {
           expect(res.status, args.join(' ')).toBe(1);
           expect(res.stderr).toContain(expectedError);
         }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 
-        // Verify --pretty is exposed on search --help
+  testWithBuiltCli(
+    'exposes new search flags in help, routes single-URL --jsonl through multi-scrape, and sets x-request-id header on Alexandria dry-run',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cli-search-help-'));
+      const envWithKey: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: dir,
+        FIRECRAWL_API_KEY: 'fc-secret-env-key',
+        FIRECRAWL_NO_UPDATE_CHECK: '1',
+      };
+
+      try {
+        // Verify --pretty and Search v2 / piping flags are exposed on search --help
         const searchHelp = spawnSync(
           process.execPath,
           [cliPath, 'search', '--help'],

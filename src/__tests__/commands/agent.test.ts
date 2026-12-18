@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { executeAgent, handleAgentCommand } from '../../commands/agent';
 import { getClient } from '../../utils/client';
 import { initializeConfig, isUsingOAuthLogin } from '../../utils/config';
+import { loadCredentials } from '../../utils/credentials';
 import { setupTest, teardownTest } from '../utils/mock-client';
 
 vi.mock('../../utils/client', async () => {
@@ -13,6 +14,16 @@ vi.mock('../../utils/client', async () => {
   return {
     ...actual,
     getClient: vi.fn(),
+  };
+});
+
+vi.mock('../../utils/credentials', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../utils/credentials')
+  >('../../utils/credentials');
+  return {
+    ...actual,
+    loadCredentials: vi.fn(() => null),
   };
 });
 
@@ -37,6 +48,7 @@ describe('executeAgent start failures', () => {
     setupTest();
     initializeConfig({ apiUrl: 'https://api.firecrawl.dev' });
     mockClient = { startAgent: vi.fn() };
+    vi.mocked(getClient).mockReset();
     vi.mocked(getClient).mockReturnValue(mockClient as any);
     vi.mocked(isUsingOAuthLogin).mockReturnValue(false);
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -97,6 +109,13 @@ describe('executeAgent start failures', () => {
   });
 
   it('previews start, status, and cancel agent requests in dry-run mode without calling API', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', '');
+    vi.mocked(loadCredentials).mockReturnValue(null);
+    initializeConfig({
+      apiKey: undefined,
+      apiUrl: 'https://api.firecrawl.dev',
+    });
+
     const jobId = '550e8400-e29b-41d4-a716-446655440000';
     const chunks: string[] = [];
     const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
@@ -147,8 +166,9 @@ describe('executeAgent start failures', () => {
       });
     } finally {
       stdoutSpy.mockRestore();
+      vi.unstubAllEnvs();
     }
 
-    expect(mockClient.startAgent).not.toHaveBeenCalled();
+    expect(getClient).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@
  * Types for search command
  */
 
+import type { PaperHit } from './research';
 import type { ScrapeFormat } from './scrape';
 
 export type SearchSource = 'web' | 'images' | 'news' | 'papers' | 'alexandria';
@@ -127,17 +128,7 @@ export interface NewsSearchResult {
   };
 }
 
-export interface PaperSearchResult {
-  paperId?: string;
-  primaryId?: string;
-  ids?: Record<string, string[]>;
-  title?: string;
-  abstract?: string;
-  authors?: string[];
-  createdDate?: string;
-  updateDate?: string;
-  score?: number;
-  signals?: Record<string, unknown>;
+export interface PaperSearchResult extends PaperHit {
   url?: string;
   snippet?: string;
   description?: string;

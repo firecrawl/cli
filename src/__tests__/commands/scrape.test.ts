@@ -1293,5 +1293,43 @@ describe('executeScrape', () => {
         stdoutSpy.mockRestore();
       }
     });
+
+    it('streams multi-URL --jsonl output directly to a file with a trailing newline', async () => {
+      mockClient.scrape
+        .mockResolvedValueOnce({ markdown: 'Alpha' })
+        .mockResolvedValueOnce({ markdown: 'Beta' });
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scrape-jsonl-out-'));
+      const outFile = path.join(dir, 'nested', 'results.jsonl');
+      const stderrSpy = vi
+        .spyOn(process.stderr, 'write')
+        .mockImplementation(() => true);
+
+      try {
+        await handleMultiScrapeCommand(
+          ['https://a.example.com', 'https://b.example.com'],
+          {
+            url: 'https://a.example.com',
+            jsonl: true,
+            output: outFile,
+          }
+        );
+
+        const raw = fs.readFileSync(outFile, 'utf-8');
+        expect(raw.endsWith('\n')).toBe(true);
+        const records = raw
+          .trimEnd()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+        expect(records).toHaveLength(2);
+        expect(records.map((r) => r.url).sort()).toEqual([
+          'https://a.example.com',
+          'https://b.example.com',
+        ]);
+      } finally {
+        stderrSpy.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

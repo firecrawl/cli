@@ -40,6 +40,12 @@ interface MonitorRequestInit {
   query?: Record<string, string | number | undefined>;
 }
 
+function withMonitorOrigin(body: unknown): unknown {
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? { ...(body as Record<string, unknown>), origin: getCliOrigin() }
+    : body;
+}
+
 async function monitorRequest(
   path: string,
   options: CommonOptions,
@@ -70,10 +76,7 @@ async function monitorRequest(
     ...integrationHeaders(),
   };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-  const body =
-    init.body && typeof init.body === 'object' && !Array.isArray(init.body)
-      ? { ...init.body, origin: getCliOrigin() }
-      : init.body;
+  const body = withMonitorOrigin(init.body);
 
   const response = await apiFetch(url, {
     method: init.method ?? 'GET',
@@ -445,15 +448,11 @@ whole web each check and alerts on new results matching your --goal (required wi
           retentionDays: options.retentionDays,
         });
       if (options.dryRun) {
-        const requestBody =
-          body && typeof body === 'object' && !Array.isArray(body)
-            ? { ...(body as Record<string, unknown>), origin: getCliOrigin() }
-            : body;
         const preview = buildDryRunPreview(
           'POST',
           '/v2/monitor',
           { apiKey: options.apiKey, apiUrl: options.apiUrl },
-          requestBody
+          withMonitorOrigin(body)
         );
         emitDryRunPreview(preview, options);
         return;
@@ -569,7 +568,7 @@ whole web each check and alerts on new results matching your --goal (required wi
           'PATCH',
           `/v2/monitor/${encodeURIComponent(monitorId)}`,
           { apiKey: options.apiKey, apiUrl: options.apiUrl },
-          { ...body, origin: getCliOrigin() }
+          withMonitorOrigin(body)
         );
         emitDryRunPreview(preview, options);
         return;

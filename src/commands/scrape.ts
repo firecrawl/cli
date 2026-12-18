@@ -2,6 +2,8 @@
  * Scrape command implementation
  */
 
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
+import { dirname } from 'node:path';
 import type { FormatOption } from 'firecrawl';
 import type {
   ScrapeOptions,
@@ -506,7 +508,8 @@ export async function handleMultiScrapeCommand(
           })
         )
       );
-      writeOutput(lines.join('\n'), options.output, !!options.output);
+      const content = lines.length > 0 ? `${lines.join('\n')}\n` : '';
+      writeOutput(content, options.output, !!options.output);
       return;
     }
     if (urls.length === 1) {
@@ -534,60 +537,104 @@ export async function handleMultiScrapeCommand(
     let completedCount = 0;
     let errorCount = 0;
     const total = urls.length;
-    const jsonlLines: string[] = [];
+    let outputStream: WriteStream | undefined;
+    let streamError: Error | undefined;
+
+    if (options.output) {
+      const dir = dirname(options.output);
+      if (dir && dir !== '.') {
+        mkdirSync(dir, { recursive: true });
+      }
+      outputStream = createWriteStream(options.output, { encoding: 'utf-8' });
+      outputStream.on('error', (err) => {
+        streamError = err;
+      });
+    }
+
+    const writeJsonlLine = async (line: string): Promise<void> => {
+      if (!outputStream) {
+        process.stdout.write(`${line}\n`);
+        return;
+      }
+      if (streamError) {
+        throw streamError;
+      }
+      if (!outputStream.write(`${line}\n`)) {
+        await new Promise<void>((resolve, reject) => {
+          const onDrain = () => {
+            outputStream!.off('error', onError);
+            resolve();
+          };
+          const onError = (err: Error) => {
+            outputStream!.off('drain', onDrain);
+            reject(err);
+          };
+          outputStream!.once('drain', onDrain);
+          outputStream!.once('error', onError);
+        });
+      }
+    };
+
+    const closeOutputStream = async (): Promise<void> => {
+      if (!outputStream) return;
+      if (streamError) {
+        outputStream.destroy();
+        throw streamError;
+      }
+      await new Promise<void>((resolve, reject) => {
+        outputStream!.once('finish', resolve);
+        outputStream!.once('error', reject);
+        outputStream!.end();
+      });
+    };
 
     process.stderr.write(`Scraping ${total} URL${total === 1 ? '' : 's'}...\n`);
 
-    await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
-      const scrapeOptions: ScrapeOptions = {
-        ...options,
-        url,
-        skipInteractSession: total > 1,
-      };
-      const result = await executeScrape(scrapeOptions);
-      const currentCount = ++completedCount;
-
-      let record: Record<string, unknown>;
-      if (!result.success) {
-        errorCount++;
-        process.stderr.write(
-          `[${currentCount}/${total}] Error: ${url} - ${result.error}\n`
-        );
-        record = {
+    try {
+      await runWithConcurrency(urls, MULTI_SCRAPE_CONCURRENCY, async (url) => {
+        const scrapeOptions: ScrapeOptions = {
+          ...options,
           url,
-          success: false,
-          error: result.error,
+          skipInteractSession: total > 1,
         };
-      } else {
-        let shaped: unknown = result.data;
-        let truncated = false;
-        if (options.select && options.select.length > 0) {
-          shaped = selectFields(shaped, options.select);
-        }
-        if (options.maxChars !== undefined) {
-          const truncatedRes = truncateChars(shaped, options.maxChars);
-          shaped = truncatedRes.value;
-          truncated = truncatedRes.truncated;
-        }
-        record = {
-          url,
-          success: true,
-          data: shaped,
-          ...(truncated ? { truncated: true } : {}),
-        };
-        process.stderr.write(`[${currentCount}/${total}] Scraped: ${url}\n`);
-      }
+        const result = await executeScrape(scrapeOptions);
+        const currentCount = ++completedCount;
 
-      const line = JSON.stringify(record);
-      if (options.output) {
-        jsonlLines.push(line);
-      } else {
-        process.stdout.write(`${line}\n`);
-      }
-    });
+        let record: Record<string, unknown>;
+        if (!result.success) {
+          errorCount++;
+          process.stderr.write(
+            `[${currentCount}/${total}] Error: ${url} - ${result.error}\n`
+          );
+          record = {
+            url,
+            success: false,
+            error: result.error,
+          };
+        } else {
+          let shaped: unknown = result.data;
+          let truncated = false;
+          if (options.select && options.select.length > 0) {
+            shaped = selectFields(shaped, options.select);
+          }
+          if (options.maxChars !== undefined) {
+            const truncatedRes = truncateChars(shaped, options.maxChars);
+            shaped = truncatedRes.value;
+            truncated = truncatedRes.truncated;
+          }
+          record = {
+            url,
+            success: true,
+            data: shaped,
+            ...(truncated ? { truncated: true } : {}),
+          };
+          process.stderr.write(`[${currentCount}/${total}] Scraped: ${url}\n`);
+        }
 
-    if (options.output) {
-      writeOutput(jsonlLines.join('\n'), options.output, true);
+        await writeJsonlLine(JSON.stringify(record));
+      });
+    } finally {
+      await closeOutputStream();
     }
 
     if (total > 1) {
