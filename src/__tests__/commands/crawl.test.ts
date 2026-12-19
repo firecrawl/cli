@@ -762,4 +762,128 @@ describe('executeCrawl', () => {
       expect(result.error).toBe('Unknown error occurred');
     });
   });
+
+  describe('dry-run preview', () => {
+    const jobId = '550e8400-e29b-41d4-a716-446655440000';
+
+    it('previews start, status, and cancel crawl requests without calling API', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      try {
+        await handleCrawlCommand({
+          urlOrJobId: 'https://example.com',
+          limit: 20,
+          maxDepth: 2,
+          delay: 1500,
+          dryRun: true,
+        });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'POST',
+          url: 'https://api.firecrawl.dev/v2/crawl',
+          auth: 'api-key',
+          body: {
+            url: 'https://example.com',
+            integration: 'cli',
+            limit: 20,
+            maxDiscoveryDepth: 2,
+            delay: 1.5,
+          },
+        });
+
+        chunks.length = 0;
+        await handleCrawlCommand({ urlOrJobId: jobId, dryRun: true });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'GET',
+          url: `https://api.firecrawl.dev/v2/crawl/${jobId}`,
+          auth: 'api-key',
+        });
+
+        chunks.length = 0;
+        await handleCrawlCommand({
+          urlOrJobId: jobId,
+          cancel: true,
+          dryRun: true,
+        });
+        expect(JSON.parse(chunks.join('').trim())).toEqual({
+          dryRun: true,
+          method: 'DELETE',
+          url: `https://api.firecrawl.dev/v2/crawl/${jobId}`,
+          auth: 'api-key',
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      expect(getClient).not.toHaveBeenCalled();
+      expect(mockClient.startCrawl).not.toHaveBeenCalled();
+      expect(mockClient.getCrawlStatus).not.toHaveBeenCalled();
+    });
+
+    it('redacts sensitive header values in webhook and scrapeOptions on dry-run without mutating options', async () => {
+      const chunks: string[] = [];
+      const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+        chunk: any
+      ) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as any);
+
+      const webhook = {
+        url: 'https://hooks.example.com/crawl',
+        headers: {
+          Authorization: 'Bearer top-secret-token',
+          'X-Webhook-Secret': 'whsec_12345',
+          'X-Trace-Id': 'trace-42',
+        },
+      };
+      const scrapeOptions = {
+        headers: {
+          Cookie: 'session=secret-cookie',
+          'X-API-Key': 'key-secret',
+          'Accept-Language': 'en-US',
+        },
+      };
+
+      try {
+        await handleCrawlCommand({
+          urlOrJobId: 'https://example.com',
+          webhook: webhook as any,
+          scrapeOptions: scrapeOptions as any,
+          dryRun: true,
+        });
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+
+      const raw = chunks.join('');
+      expect(raw).not.toContain('top-secret-token');
+      expect(raw).not.toContain('whsec_12345');
+      expect(raw).not.toContain('secret-cookie');
+      expect(raw).not.toContain('key-secret');
+
+      const preview = JSON.parse(raw);
+      expect(preview.body.webhook.headers).toEqual({
+        Authorization: '[REDACTED]',
+        'X-Webhook-Secret': '[REDACTED]',
+        'X-Trace-Id': 'trace-42',
+      });
+      expect(preview.body.scrapeOptions.headers).toEqual({
+        Cookie: '[REDACTED]',
+        'X-API-Key': '[REDACTED]',
+        'Accept-Language': 'en-US',
+      });
+
+      // Original caller objects were not mutated
+      expect(webhook.headers.Authorization).toBe('Bearer top-secret-token');
+      expect(scrapeOptions.headers.Cookie).toBe('session=secret-cookie');
+    });
+  });
 });

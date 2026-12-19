@@ -54,12 +54,7 @@ import {
 } from '../utils/web-defaults';
 
 export type SetupSubcommand =
-  | 'skills'
-  | 'core'
-  | 'build'
-  | 'workflows'
-  | 'mcp'
-  | 'defaults';
+  'skills' | 'core' | 'build' | 'workflows' | 'mcp' | 'defaults';
 
 type SetupIntegration = SetupSubcommand;
 
@@ -1127,12 +1122,8 @@ function upsertGrokServer(
 function tomlTopLevelLineStarts(content: string): Set<number> {
   const starts = new Set<number>();
   let state:
-    | 'none'
-    | 'basic'
-    | 'literal'
-    | 'ml-basic'
-    | 'ml-literal'
-    | 'comment' = 'none';
+    'none' | 'basic' | 'literal' | 'ml-basic' | 'ml-literal' | 'comment' =
+    'none';
   for (let i = 0; i < content.length; i++) {
     if ((i === 0 || content[i - 1] === '\n') && state === 'none') starts.add(i);
     const char = content[i];

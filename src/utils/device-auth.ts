@@ -30,8 +30,7 @@ export interface ApiKeyLoginSession {
 }
 
 export type DeviceLoginResult =
-  | { oauth: StoredOAuthLogin }
-  | ApiKeyLoginSession;
+  { oauth: StoredOAuthLogin } | ApiKeyLoginSession;
 
 export interface DeviceCliMetadata {
   cli_version?: string;

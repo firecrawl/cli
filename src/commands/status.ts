@@ -7,14 +7,19 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import packageJson from '../../package.json';
 import { isAuthenticated } from '../utils/auth';
-import { getConfig, validateConfig } from '../utils/config';
+import {
+  getConfig,
+  isCustomApiUrl,
+  updateConfig,
+  validateConfig,
+} from '../utils/config';
 import { loadCredentials } from '../utils/credentials';
 import { isSearchFeedbackDisabledLocally } from './search-feedback';
 import { integrationHeaders } from '../utils/integration';
 import { apiFetch, LoginExpiredError } from '../utils/oauth';
 import { bold, dim, green, orange, red, reset } from '../utils/terminal';
 
-export type AuthSource = 'env' | 'stored' | 'none';
+export type AuthSource = 'flag' | 'env' | 'stored' | 'none';
 
 interface QueueStatusResponse {
   success: boolean;
@@ -35,7 +40,7 @@ interface CreditUsageResponse {
   };
 }
 
-interface StatusResult {
+export interface StatusResult {
   version: string;
   authenticated: boolean;
   authSource: AuthSource;
@@ -50,23 +55,73 @@ interface StatusResult {
   error?: string;
 }
 
-interface LocalStatus {
+export interface LocalStatus {
   gitignoreExists: boolean;
   gitignoreHasFirecrawl: boolean;
   firecrawlDirExists: boolean;
   firecrawlFileCount: number;
 }
 
+export interface StatusCommandOptions {
+  /** Output status as JSON */
+  json?: boolean;
+  /** Pretty print JSON output (only applies with --json) */
+  pretty?: boolean;
+  /** API key passed via CLI flag */
+  apiKey?: string;
+  /** API URL passed via CLI flag */
+  apiUrl?: string;
+}
+
+export interface StatusJsonOutput {
+  version: string;
+  authenticated: boolean;
+  authSource: AuthSource;
+  concurrency?: {
+    active: number;
+    max: number;
+  };
+  credits?: {
+    remaining: number;
+    plan: number;
+  };
+  local: {
+    firecrawlDirExists: boolean;
+    firecrawlFileCount: number;
+    gitignoreExists: boolean;
+    gitignoreHasFirecrawl: boolean;
+  };
+  searchFeedbackDisabled?: boolean;
+  error?: string;
+}
+
 /**
  * Detect how the user is authenticated
  */
-export function getAuthSource(): AuthSource {
+export function getAuthSource(providedApiKey?: string): AuthSource {
+  if (providedApiKey) {
+    return 'flag';
+  }
+  const configKey = getConfig().apiKey;
   if (process.env.FIRECRAWL_API_KEY) {
+    if (configKey && configKey !== process.env.FIRECRAWL_API_KEY) {
+      return 'flag';
+    }
     return 'env';
   }
   const stored = loadCredentials();
   if (stored?.apiKey || stored?.oauth) {
+    if (
+      configKey &&
+      configKey !== stored.apiKey &&
+      configKey !== stored.oauth?.accessToken
+    ) {
+      return 'flag';
+    }
     return 'stored';
+  }
+  if (configKey) {
+    return 'flag';
   }
   return 'none';
 }
@@ -75,23 +130,26 @@ export function getAuthSource(): AuthSource {
  * Fetch queue status from API
  */
 async function fetchQueueStatus(
-  apiKey: string,
+  apiKey: string | undefined,
   apiUrl: string
 ): Promise<QueueStatusResponse> {
-  const url = `${apiUrl.replace(/\/$/, '')}/v2/team/queue-status`;
+  const url = `${apiUrl.replace(/\/+$/, '')}/v2/team/queue-status`;
   const response = await apiFetch(url, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       'Content-Type': 'application/json',
       ...integrationHeaders(),
     },
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = (await response.json().catch(() => null)) as Record<
+      string,
+      any
+    > | null;
     throw new Error(
-      errorData.error || `HTTP ${response.status}: ${response.statusText}`
+      errorData?.error || `HTTP ${response.status}: ${response.statusText}`
     );
   }
 
@@ -102,23 +160,26 @@ async function fetchQueueStatus(
  * Fetch credit usage from API
  */
 async function fetchCreditUsage(
-  apiKey: string,
+  apiKey: string | undefined,
   apiUrl: string
 ): Promise<CreditUsageResponse> {
-  const url = `${apiUrl.replace(/\/$/, '')}/v2/team/credit-usage`;
+  const url = `${apiUrl.replace(/\/+$/, '')}/v2/team/credit-usage`;
   const response = await apiFetch(url, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       'Content-Type': 'application/json',
       ...integrationHeaders(),
     },
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = (await response.json().catch(() => null)) as Record<
+      string,
+      any
+    > | null;
     throw new Error(
-      errorData.error || `HTTP ${response.status}: ${response.statusText}`
+      errorData?.error || `HTTP ${response.status}: ${response.statusText}`
     );
   }
 
@@ -128,29 +189,46 @@ async function fetchCreditUsage(
 /**
  * Get full status information
  */
-export async function getStatus(): Promise<StatusResult> {
-  const authSource = getAuthSource();
+export async function getStatus(
+  options: { apiKey?: string; apiUrl?: string } = {}
+): Promise<StatusResult> {
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (options.apiKey || normalizedApiUrl) {
+    updateConfig({
+      ...(options.apiKey ? { apiKey: options.apiKey } : {}),
+      ...(normalizedApiUrl ? { apiUrl: normalizedApiUrl } : {}),
+    });
+  }
+
+  const config = getConfig();
+  const apiUrl = (
+    normalizedApiUrl ||
+    config.apiUrl ||
+    'https://api.firecrawl.dev'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const customApiUrl = isCustomApiUrl(apiUrl);
+  const authSource = getAuthSource(options.apiKey);
   const result: StatusResult = {
     version: packageJson.version,
     authenticated: isAuthenticated(),
     authSource,
   };
 
-  if (!result.authenticated) {
+  if (!result.authenticated && !customApiUrl) {
     return result;
   }
 
   try {
-    const config = getConfig();
-    const apiKey = config.apiKey;
+    const apiKey = options.apiKey || config.apiKey;
     validateConfig(apiKey);
-
-    const apiUrl = config.apiUrl || 'https://api.firecrawl.dev';
 
     // Fetch both endpoints in parallel
     const [queueStatus, creditUsage] = await Promise.all([
-      fetchQueueStatus(apiKey!, apiUrl),
-      fetchCreditUsage(apiKey!, apiUrl),
+      fetchQueueStatus(apiKey, apiUrl),
+      fetchCreditUsage(apiKey, apiUrl),
     ]);
 
     if (queueStatus.success && queueStatus.maxConcurrency !== undefined) {
@@ -169,7 +247,7 @@ export async function getStatus(): Promise<StatusResult> {
   } catch (error: any) {
     if (error instanceof LoginExpiredError) {
       result.authenticated = false;
-      result.authSource = getAuthSource();
+      result.authSource = 'none';
     }
     result.error = error?.message || 'Failed to fetch status';
   }
@@ -251,9 +329,40 @@ async function getLocalStatus(cwd: string): Promise<LocalStatus> {
 /**
  * Handle status command output
  */
-export async function handleStatusCommand(): Promise<void> {
-  const status = await getStatus();
+export async function handleStatusCommand(
+  options: StatusCommandOptions = {}
+): Promise<void> {
+  const status = await getStatus({
+    apiKey: options.apiKey,
+    apiUrl: options.apiUrl,
+  });
   const localStatus = await getLocalStatus(process.cwd());
+
+  if (options.json) {
+    const payload: StatusJsonOutput = {
+      version: status.version,
+      authenticated: status.authenticated,
+      authSource: status.authSource,
+      ...(status.concurrency ? { concurrency: status.concurrency } : {}),
+      ...(status.credits ? { credits: status.credits } : {}),
+      local: {
+        firecrawlDirExists: localStatus.firecrawlDirExists,
+        firecrawlFileCount: localStatus.firecrawlFileCount,
+        gitignoreExists: localStatus.gitignoreExists,
+        gitignoreHasFirecrawl: localStatus.gitignoreHasFirecrawl,
+      },
+      ...(isSearchFeedbackDisabledLocally()
+        ? { searchFeedbackDisabled: true }
+        : {}),
+      ...(status.error ? { error: status.error } : {}),
+    };
+
+    const output = options.pretty
+      ? JSON.stringify(payload, null, 2)
+      : JSON.stringify(payload);
+    process.stdout.write(output + '\n');
+    return;
+  }
 
   // Header
   console.log('');
@@ -263,13 +372,22 @@ export async function handleStatusCommand(): Promise<void> {
   console.log('');
 
   // Auth status with source
+  const effectiveApiUrl = options.apiUrl || getConfig().apiUrl;
+  const usingCustomApiUrl = isCustomApiUrl(effectiveApiUrl);
+
   if (status.authenticated) {
     const sourceLabel =
-      status.authSource === 'env'
-        ? 'via FIRECRAWL_API_KEY'
-        : 'via stored credentials';
+      status.authSource === 'flag'
+        ? 'via --api-key'
+        : status.authSource === 'env'
+          ? 'via FIRECRAWL_API_KEY'
+          : 'via stored credentials';
     console.log(
       `  ${green}●${reset} Authenticated ${dim}${sourceLabel}${reset}`
+    );
+  } else if (usingCustomApiUrl) {
+    console.log(
+      `  ${green}●${reset} Custom API URL ${dim}(${effectiveApiUrl}, no API key)${reset}`
     );
   } else {
     console.log(`  ${red}●${reset} Not authenticated`);

@@ -27,13 +27,44 @@ let clientInstance: Firecrawl | null = null;
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
 
 /**
+ * Validate explicit --keyless / --anonymous override against conflicting flags.
+ */
+export function validateKeylessOverride(options: {
+  keyless?: boolean;
+  apiKey?: string;
+  apiUrl?: string;
+}): void {
+  if (!options.keyless) return;
+  if (options.apiKey) {
+    throw new Error('--keyless cannot be combined with --api-key');
+  }
+  const normalizedUrl = options.apiUrl?.trim().replace(/\/+$/, '');
+  if (normalizedUrl && normalizedUrl !== DEFAULT_API_URL) {
+    throw new Error(
+      `--keyless cannot be combined with a custom --api-url (keyless mode only applies to ${DEFAULT_API_URL})`
+    );
+  }
+}
+
+/**
  * Keyless free tier: scrape and search work without an API key against the
  * Firecrawl cloud (rate-limited per IP). The cloud only grants this when NO
  * Authorization header is sent, so these requests bypass the SDK — which always
- * attaches a Bearer header — and post directly. Only applies to the cloud
- * default URL; a custom/self-hosted URL keeps its existing optional-auth path.
+ * attaches a Bearer header — and post directly.
+ *
+ * When `forceKeyless` is false/omitted, keyless mode only applies when no API
+ * key is available and the target is the cloud default URL; a custom/self-hosted
+ * URL keeps its existing optional-auth path. Passing `forceKeyless: true`
+ * bypasses both the credential check and custom-URL check, so callers must
+ * validate against custom URLs (e.g. via `validateKeylessOverride`) and route
+ * requests to the cloud URL themselves.
  */
-export function isKeylessMode(apiKey?: string, apiUrl?: string): boolean {
+export function isKeylessMode(
+  apiKey?: string,
+  apiUrl?: string,
+  forceKeyless?: boolean
+): boolean {
+  if (forceKeyless) return true;
   return !getApiKey(apiKey) && !isCustomApiUrl(apiUrl);
 }
 
@@ -51,9 +82,14 @@ export const KEYLESS_CLI_HEADERS: Readonly<Record<string, string>> = {
 
 export async function keylessRequest(
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: { forceCloudUrl?: boolean }
 ): Promise<any> {
-  const apiUrl = (getConfig().apiUrl || DEFAULT_API_URL).replace(/\/$/, '');
+  const apiUrl = (
+    options?.forceCloudUrl
+      ? DEFAULT_API_URL
+      : getConfig().apiUrl || DEFAULT_API_URL
+  ).replace(/\/$/, '');
   const response = await fetch(`${apiUrl}${path}`, {
     method: 'POST',
     headers: {
