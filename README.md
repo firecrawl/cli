@@ -497,7 +497,7 @@ firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --se
 | Option                        | Description                                                                                                                                                                                                       |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--limit <n>`                 | Maximum results (default: 5, max: 100)                                                                                                                                                                            |
-| `--sources <sources>`         | Comma-separated: `web`, `images`, `news`, `papers`, `alexandria` (default: web). With an API key, `alexandria` is always added with domain matching; `--no-domain-tools` turns domain matching off                |
+| `--sources <sources>`         | Comma-separated: `web`, `images`, `news`, `papers`, `alexandria` (default: web). Cloud adds `alexandria` with an API key. Custom URLs use requested sources.                                                      |
 | `--categories <categories>`   | Comma-separated: `research` (research-affiliated websites -- for papers use [`research search-papers`](#research---search-research-papers)), `pdf`, `developer`, `gov` (cannot be combined with other categories) |
 | `--include-domains <domains>` | Comma-separated domains to restrict results to                                                                                                                                                                    |
 | `--exclude-domains <domains>` | Comma-separated domains to exclude from results                                                                                                                                                                   |
@@ -524,6 +524,8 @@ firecrawl search "firecrawl docs" --urls | firecrawl scrape --stdin --jsonl --se
 | `--max-chars <n>`             | Truncate text content fields to at most `n` characters                                                                                                                                                            |
 | `--keyless` / `--anonymous`   | Force the keyless free tier, ignoring stored credentials and env API keys                                                                                                                                         |
 | `--dry-run`                   | Validate options locally and print the API request JSON without sending it                                                                                                                                        |
+
+`--no-domain-tools` disables domain matching. Source selection still controls semantic tools.
 
 #### Examples
 

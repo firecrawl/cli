@@ -4,6 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PassThrough } from 'stream';
+import { handleLoginCommand } from '../../commands/login';
 import {
   ensureAuthenticated,
   interactiveLogin,
@@ -187,6 +188,42 @@ describe('Authentication Utilities', () => {
       await expect(login).rejects.toThrow(/No input to log in with/);
     });
 
+    it('requires a Cloud key for an equivalent URL in manual login', async () => {
+      const login = manualLogin('https://api.firecrawl.dev:443');
+      stdin.end('self-hosted-key\n');
+
+      await expect(login).rejects.toThrow('Invalid API key format');
+    });
+
+    it('does not save a keyless login for an equivalent Cloud URL', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(process, 'exit').mockImplementation((code) => {
+        throw new Error(`process.exit(${code})`);
+      });
+      const login = handleLoginCommand({
+        apiUrl: 'https://API.FIRECRAWL.DEV:443/',
+      });
+      stdin.end();
+
+      await expect(login).rejects.toThrow('process.exit(1)');
+      expect(console.error).toHaveBeenCalledWith(
+        '\nError:',
+        expect.stringContaining('No input to log in with')
+      );
+      expect(credentials.saveCredentials).not.toHaveBeenCalled();
+    });
+
+    it('saves a keyless login for a self-hosted URL', async () => {
+      const apiUrl = 'http://localhost:3002';
+
+      await handleLoginCommand({ apiUrl });
+
+      expect(credentials.saveCredentials).toHaveBeenCalledWith({
+        apiKey: undefined,
+        apiUrl,
+      });
+    });
+
     it('reads a piped API key without a trailing newline', async () => {
       const login = manualLogin();
       stdin.end('fc-unterminated-key');
@@ -206,15 +243,18 @@ describe('Authentication Utilities', () => {
       await expect(login).rejects.toThrow(/No input to log in with/);
     });
 
-    it('answers successive prompts from one pipe', async () => {
-      const login = interactiveLogin();
-      stdin.end('2\nfc-second-line\n');
+    it.each(['https://api.firecrawl.dev', 'https://API.FIRECRAWL.DEV:443/'])(
+      'answers successive login prompts from one pipe for %s',
+      async (apiUrl) => {
+        const login = interactiveLogin(undefined, apiUrl);
+        stdin.end('2\nfc-second-line\n');
 
-      await expect(login).resolves.toEqual({
-        apiKey: 'fc-second-line',
-        apiUrl: 'https://api.firecrawl.dev',
-      });
-    });
+        await expect(login).resolves.toEqual({
+          apiKey: 'fc-second-line',
+          apiUrl,
+        });
+      }
+    );
 
     it('still reads a piped API key', async () => {
       const login = manualLogin();
