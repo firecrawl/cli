@@ -33,6 +33,10 @@ export interface ParseOptions {
   location?: ScrapeLocation;
   /** Ask a question about the parsed content (query format) */
   query?: string;
+  /** Force keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY */
+  keyless?: boolean;
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
 }
 
 export interface ParseResult {

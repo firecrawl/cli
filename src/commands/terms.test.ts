@@ -3,6 +3,7 @@ import { requestTerms } from './terms';
 vi.mock('../utils/config', () => ({
   getApiKey: () => 'test-key',
   getConfig: () => ({}),
+  isUsingOAuthLogin: () => false,
 }));
 afterEach(() => vi.unstubAllGlobals());
 it('shows only the requested provider and rejects HTML responses', async () => {

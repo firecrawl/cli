@@ -4,12 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { Command, Option } from 'commander';
 import { type AlexandriaCall } from 'firecrawl';
 import { getClient } from '../utils/client';
-import { getApiKey } from '../utils/config';
+import {
+  getApiKey,
+  getCredentialIdentity,
+  LOGIN_GUIDANCE,
+} from '../utils/config';
 import { writeOutput } from '../utils/output';
 import { withoutResultPrices } from '../utils/alexandria-prices';
 import {
   feedbackTokenScope,
   recordFeedbackTokens,
+  ROUTER_CAPABILITIES,
 } from '../utils/alexandria-feedback-tokens';
 import { TERMS_DASHBOARD_URL } from './terms';
 
@@ -29,7 +34,7 @@ export type AlexandriaOptions = {
 export function requireAlexandriaKey(apiKey?: string): void {
   if (!getApiKey(apiKey))
     throw new Error(
-      'Alexandria requires a Firecrawl API key with access enabled.'
+      `Not authenticated. Alexandria requires a Firecrawl account with access enabled. ${LOGIN_GUIDANCE}`
     );
 }
 
@@ -230,19 +235,22 @@ export async function requestAlexandria(
         creditsCost: result.creditsCost,
       },
     };
+    // A Firecrawl router's token is kept for the session rating, with no ref of its own.
     const tokened = (
       Array.isArray(result.alexandria) ? result.alexandria : []
     ).filter(
       (item: any) =>
-        typeof item?.feedbackToken === 'string' && item.provider !== 'firecrawl'
+        typeof item?.feedbackToken === 'string' &&
+        (item.provider !== 'firecrawl' ||
+          ROUTER_CAPABILITIES.has(item.capability))
     );
     const refs = recordFeedbackTokens(
-      feedbackTokenScope(getApiKey(options.apiKey)),
+      feedbackTokenScope(getCredentialIdentity(options.apiKey)),
       tokened.map((item: any) => item.feedbackToken as string)
     );
     if (options.showReceipt !== false)
       tokened.forEach((item, i) => {
-        if (refs[i])
+        if (refs[i] && item.provider !== 'firecrawl')
           console.error(
             `Feedback ref ${refs[i]}: ${item.provider}/${item.capability}`
           );

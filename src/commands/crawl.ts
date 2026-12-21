@@ -4,11 +4,62 @@
 
 import type { CrawlOptions, CrawlResult } from '../types/crawl';
 import { getClient } from '../utils/client';
+import { buildDryRunPreview, emitDryRunPreview } from '../utils/dry-run';
 import { isJobId } from '../utils/job';
 import { writeOutput } from '../utils/output';
 import { createProgressLine } from '../utils/spinner';
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+
+function buildCrawlRequestOptions(
+  options: CrawlOptions
+): Record<string, unknown> {
+  const crawlOptions: Record<string, unknown> = {
+    integration: 'cli',
+  };
+
+  if (options.limit !== undefined) {
+    crawlOptions.limit = options.limit;
+  }
+  if (options.maxDepth !== undefined) {
+    crawlOptions.maxDiscoveryDepth = options.maxDepth;
+  }
+  if (options.excludePaths && options.excludePaths.length > 0) {
+    crawlOptions.excludePaths = options.excludePaths;
+  }
+  if (options.includePaths && options.includePaths.length > 0) {
+    crawlOptions.includePaths = options.includePaths;
+  }
+  if (options.sitemap) {
+    crawlOptions.sitemap = options.sitemap;
+  }
+  if (options.ignoreQueryParameters !== undefined) {
+    crawlOptions.ignoreQueryParameters = options.ignoreQueryParameters;
+  }
+  if (options.crawlEntireDomain !== undefined) {
+    crawlOptions.crawlEntireDomain = options.crawlEntireDomain;
+  }
+  if (options.allowExternalLinks !== undefined) {
+    crawlOptions.allowExternalLinks = options.allowExternalLinks;
+  }
+  if (options.allowSubdomains !== undefined) {
+    crawlOptions.allowSubdomains = options.allowSubdomains;
+  }
+  if (options.delay !== undefined) {
+    crawlOptions.delay = options.delay / 1000;
+  }
+  if (options.maxConcurrency !== undefined) {
+    crawlOptions.maxConcurrency = options.maxConcurrency;
+  }
+  if (options.scrapeOptions) {
+    crawlOptions.scrapeOptions = options.scrapeOptions;
+  }
+  if (options.webhook) {
+    crawlOptions.webhook = options.webhook;
+  }
+
+  return crawlOptions;
+}
 
 /**
  * Execute crawl command
@@ -99,51 +150,7 @@ export async function executeCrawl(
     }
 
     // Build crawl options
-    const crawlOptions: any = {
-      integration: 'cli',
-    };
-
-    if (options.limit !== undefined) {
-      crawlOptions.limit = options.limit;
-    }
-    if (options.maxDepth !== undefined) {
-      crawlOptions.maxDiscoveryDepth = options.maxDepth;
-    }
-    if (options.excludePaths && options.excludePaths.length > 0) {
-      crawlOptions.excludePaths = options.excludePaths;
-    }
-    if (options.includePaths && options.includePaths.length > 0) {
-      crawlOptions.includePaths = options.includePaths;
-    }
-    if (options.sitemap) {
-      crawlOptions.sitemap = options.sitemap;
-    }
-    if (options.ignoreQueryParameters !== undefined) {
-      crawlOptions.ignoreQueryParameters = options.ignoreQueryParameters;
-    }
-    if (options.crawlEntireDomain !== undefined) {
-      crawlOptions.crawlEntireDomain = options.crawlEntireDomain;
-    }
-    if (options.allowExternalLinks !== undefined) {
-      crawlOptions.allowExternalLinks = options.allowExternalLinks;
-    }
-    if (options.allowSubdomains !== undefined) {
-      crawlOptions.allowSubdomains = options.allowSubdomains;
-    }
-    if (options.delay !== undefined) {
-      crawlOptions.delay = options.delay / 1000;
-    }
-    if (options.maxConcurrency !== undefined) {
-      crawlOptions.maxConcurrency = options.maxConcurrency;
-    }
-
-    if (options.scrapeOptions) {
-      crawlOptions.scrapeOptions = options.scrapeOptions;
-    }
-
-    if (options.webhook) {
-      crawlOptions.webhook = options.webhook;
-    }
+    const crawlOptions: any = buildCrawlRequestOptions(options);
 
     // If wait mode, use the convenience crawl method with polling
     if (wait) {
@@ -229,6 +236,62 @@ export async function executeCrawl(
  * Handle crawl command output
  */
 export async function handleCrawlCommand(options: CrawlOptions): Promise<void> {
+  if (options.dryRun) {
+    const { urlOrJobId, status, wait, pollInterval, timeout, cancel } = options;
+    const ctx = {
+      apiKey: options.apiKey,
+      apiUrl: options.apiUrl,
+    };
+
+    if (cancel) {
+      if (!isJobId(urlOrJobId)) {
+        console.error('Error:', 'Cancel mode requires a job ID');
+        process.exit(1);
+        return;
+      }
+      const preview = buildDryRunPreview(
+        'DELETE',
+        `/v2/crawl/${encodeURIComponent(urlOrJobId)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    if (status || isJobId(urlOrJobId)) {
+      if (wait) {
+        for (const [name, value] of [
+          ['--poll-interval', pollInterval],
+          ['--timeout', timeout],
+        ] as const) {
+          if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
+            console.error(
+              'Error:',
+              `${name} must be a positive number of seconds`
+            );
+            process.exit(1);
+            return;
+          }
+        }
+      }
+      const preview = buildDryRunPreview(
+        'GET',
+        `/v2/crawl/${encodeURIComponent(urlOrJobId)}`,
+        ctx
+      );
+      emitDryRunPreview(preview, options);
+      return;
+    }
+
+    const crawlOptions = buildCrawlRequestOptions(options);
+    const preview = buildDryRunPreview('POST', '/v2/crawl', ctx, {
+      url: urlOrJobId,
+      ...crawlOptions,
+    });
+    emitDryRunPreview(preview, options);
+    return;
+  }
+
   const result = await executeCrawl(options);
 
   if (!result.success) {

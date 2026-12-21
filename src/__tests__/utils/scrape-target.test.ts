@@ -71,6 +71,23 @@ describe('scrape target routing', () => {
     });
   });
 
+  it('recognizes emails, phoneNumbers, network, and parse as positional formats', () => {
+    expect(
+      resolveScrapeTarget(['example.com', 'emails,phoneNumbers'], {})
+    ).toMatchObject({
+      kind: 'url',
+      urls: ['https://example.com'],
+      positionalFormats: ['emails,phoneNumbers'],
+    });
+    expect(
+      resolveScrapeTarget(['example.com', 'parse', 'network'], {})
+    ).toMatchObject({
+      kind: 'url',
+      urls: ['https://example.com'],
+      positionalFormats: ['parse', 'network'],
+    });
+  });
+
   it('pairs multiple tool addresses with their options in order', () => {
     expect(
       resolveScrapeTarget(
@@ -126,5 +143,22 @@ describe('scrape target routing', () => {
     expect(() =>
       resolveScrapeTarget(['example.com'], { options: ['{}'] })
     ).toThrow('require a provider/capability');
+  });
+
+  it('allows empty positional URLs when --stdin is enabled and rejects Alexandria with --stdin or --keyless', () => {
+    expect(resolveScrapeTarget([], { stdin: true })).toEqual({
+      kind: 'url',
+      urls: [],
+      positionalFormats: [],
+    });
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { stdin: true })
+    ).toThrow('--stdin cannot be combined with Alexandria');
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { keyless: true })
+    ).toThrow('--keyless cannot be combined with Alexandria');
+    expect(() =>
+      resolveScrapeTarget(['benzinga/news/search'], { anonymous: true })
+    ).toThrow('--keyless cannot be combined with Alexandria');
   });
 });

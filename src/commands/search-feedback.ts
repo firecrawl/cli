@@ -1,6 +1,7 @@
 import { getConfig, validateConfig } from '../utils/config';
 import { getClient } from '../utils/client';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 import { getCliOrigin } from '../utils/agent-origin';
 
 export type SearchFeedbackRating = 'good' | 'bad' | 'partial';
@@ -153,7 +154,7 @@ export async function executeSearchFeedback(
       body.querySuggestions = options.querySuggestions;
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,

@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
-import { getConfig, isCustomApiUrl, validateConfig } from '../utils/config';
+import {
+  getConfig,
+  getCredentialIdentity,
+  isCustomApiUrl,
+  validateConfig,
+} from '../utils/config';
 import { getClient } from '../utils/client';
 import { getCliOrigin } from '../utils/agent-origin';
 import {
@@ -13,6 +18,7 @@ import {
   type ValuableSourceInput,
 } from './search-feedback';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 import {
   FEEDBACK_TOKEN_LIMIT,
   clearFeedbackTokens,
@@ -359,7 +365,7 @@ export async function executeEndpointFeedback(
         '--valuable-results is only supported for search feedback.'
       );
     }
-    const scope = feedbackTokenScope(apiKey);
+    const scope = feedbackTokenScope(getCredentialIdentity(apiKey));
     const attribution =
       options.endpoint === 'alexandria'
         ? resolveAlexandriaTokens(options, scope)
@@ -395,7 +401,7 @@ export async function executeEndpointFeedback(
       body[key] = value;
     }
 
-    const response = await fetch(`${apiUrl}/v2/feedback`, {
+    const response = await apiFetch(`${apiUrl}/v2/feedback`, {
       method: 'POST',
       headers: {
         ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),

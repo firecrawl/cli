@@ -18,6 +18,8 @@ vi.mock('fs', () => ({
   existsSync: vi.fn(),
   readFileSync: vi.fn(),
   writeFileSync: vi.fn(),
+  renameSync: vi.fn(),
+  rmSync: vi.fn(),
   unlinkSync: vi.fn(),
   mkdirSync: vi.fn(),
   chmodSync: vi.fn(),
@@ -151,9 +153,14 @@ describe('Credentials Utilities', () => {
       });
 
       expect(fs.writeFileSync).toHaveBeenCalledWith(
-        expect.stringContaining('credentials.json'),
+        expect.stringMatching(/credentials\.json\.\d+\.[0-9a-f-]+\.tmp$/),
         expect.any(String),
-        'utf-8'
+        { encoding: 'utf-8', mode: 0o600, flag: 'wx' }
+      );
+      const staged = vi.mocked(fs.writeFileSync).mock.calls[0][0];
+      expect(fs.renameSync).toHaveBeenCalledWith(
+        staged,
+        expect.stringMatching(/credentials\.json$/)
       );
     });
 
@@ -184,9 +191,10 @@ describe('Credentials Utilities', () => {
 
       saveCredentials({ apiKey: 'fc-test-key' });
 
-      expect(fs.chmodSync).toHaveBeenCalledWith(
+      expect(fs.writeFileSync).toHaveBeenCalledWith(
         expect.stringContaining('credentials.json'),
-        0o600
+        expect.any(String),
+        expect.objectContaining({ mode: 0o600 })
       );
     });
 
@@ -199,6 +207,11 @@ describe('Credentials Utilities', () => {
       expect(() => saveCredentials({ apiKey: 'fc-test-key' })).toThrow(
         'Failed to save credentials: Disk full'
       );
+      expect(fs.rmSync).toHaveBeenCalledWith(
+        vi.mocked(fs.writeFileSync).mock.calls[0][0],
+        { force: true }
+      );
+      expect(fs.renameSync).not.toHaveBeenCalled();
     });
   });
 

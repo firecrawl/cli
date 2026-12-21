@@ -6,7 +6,6 @@
  */
 
 import { Command, InvalidArgumentError, Option } from 'commander';
-import { createSqlCommand } from './commands/sql';
 import { addFormatsAlias } from './utils/format-option';
 import {
   addAlexandriaScrapeOptions,
@@ -19,6 +18,7 @@ import {
 } from './commands/alexandria';
 import { readFileSync } from 'fs';
 import {
+  buildScrapeParams,
   handleScrapeCommand,
   handleMultiScrapeCommand,
   handleAllScrapeCommand,
@@ -28,17 +28,18 @@ import { configure, viewConfig } from './commands/config';
 import { handleCreditUsageCommand } from './commands/credit-usage';
 import { handleCrawlCommand } from './commands/crawl';
 import {
-  collectBatchScrapeUrls,
+  collectBatchScrapeUrlsAsync,
   handleBatchScrapeCommand,
 } from './commands/batch-scrape';
 import { handleMapCommand } from './commands/map';
 import { handleParseCommand } from './commands/parse';
 import { createMonitorCommand } from './commands/monitor';
-import { handleSearchCommand } from './commands/search';
+import { handleSearchCommand, VALID_SEARCH_SOURCES } from './commands/search';
 import { handleDeveloperSearchCommand } from './commands/developer';
 import { handleGovSearchCommand } from './commands/gov';
 import {
   handleInspectPaperCommand,
+  handleLookupProteinCommand,
   handleReadPaperCommand,
   handleRelatedPapersCommand,
   handleSearchPapersCommand,
@@ -63,7 +64,19 @@ import {
   handleBrowserClose,
   handleBrowserQuickExecute,
 } from './commands/browser';
-import { handleInteractExecute, handleInteractStop } from './commands/interact';
+import {
+  ACTIVITY_ENDPOINTS,
+  handleActivityCommand,
+  parseActivityEndpoint,
+  parseActivityInterval,
+  parseActivityLimit,
+} from './commands/activity';
+import {
+  handleInteractExecute,
+  handleInteractStop,
+  handleInteractProfilesList,
+  handleInteractProfilesDelete,
+} from './commands/interact';
 import { handleVersionCommand } from './commands/version';
 import { handleLoginCommand } from './commands/login';
 import { handleLogoutCommand } from './commands/logout';
@@ -80,12 +93,19 @@ import { handleEnvPullCommand } from './commands/env';
 import { handleStatusCommand } from './commands/status';
 import { handleDoctorCommand } from './commands/doctor';
 import { isUrl, normalizeUrl } from './utils/url';
+import { validateKeylessOverride } from './utils/client';
+import { buildDryRunPreview, emitDryRunPreview } from './utils/dry-run';
+import { mergeAndNormalizeUrls, readUrlsFromStream } from './utils/stdin';
+import { parseMaxChars, parseSelectFields } from './utils/transform';
 import { resolveScrapeTarget } from './utils/scrape-target';
 import {
   onlyMainContentFlag,
   parseCrawlDelay,
   parseMaxPages,
+  parseNetworkUrls,
   parseScrapeOptions,
+  validateNetworkUrls,
+  validateParseRules,
 } from './utils/options';
 import { isJobId } from './utils/job';
 import { ensureAuthenticated, printBanner } from './utils/auth';
@@ -100,11 +120,13 @@ import { detectInstallChannel } from './utils/install-channel';
 import { handleUpdateCommand } from './commands/update';
 import { maybeShowSkillUpdateNotice } from './utils/skill-update-notice';
 import packageJson from '../package.json';
-import type { SearchSource, SearchCategory } from './types/search';
-import type { ScrapeFormat } from './types/scrape';
+import type {
+  SearchSource,
+  SearchCategory,
+  SearchScrapeFormat,
+} from './types/search';
 import type { RelatedPapersOptions } from './types/research';
 import type { AgentExchangeOptions, AgentWebhookConfig } from 'firecrawl';
-import { createCreateCommand } from './commands/create';
 import { createListCommand, createAlexandriaCommand } from './commands/list';
 
 // Initialize global configuration from environment variables
@@ -125,6 +147,8 @@ const AUTH_REQUIRED_COMMANDS = [
   'agent',
   'browser',
   'credit-usage',
+  'activity',
+  'logs',
   'monitor',
 ];
 
@@ -350,12 +374,36 @@ function shouldShowGlobalStatus(args: string[]): boolean {
   return !commandSet.has(command);
 }
 
+function extractGlobalStatusArgs(args: string[]): {
+  apiKey?: string;
+  apiUrl?: string;
+} {
+  let apiKey: string | undefined;
+  let apiUrl: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if ((arg === '-k' || arg === '--api-key') && args[i + 1] !== undefined) {
+      apiKey = args[++i];
+    } else if (arg.startsWith('--api-key=')) {
+      apiKey = arg.slice('--api-key='.length);
+    } else if (arg.startsWith('-k=')) {
+      apiKey = arg.slice('-k='.length);
+    } else if (arg === '--api-url' && args[i + 1] !== undefined) {
+      apiUrl = args[++i];
+    } else if (arg.startsWith('--api-url=')) {
+      apiUrl = arg.slice('--api-url='.length);
+    }
+  }
+  return { apiKey, apiUrl };
+}
+
 const program = new Command();
 
 program
   .name('firecrawl')
   .description(
-    'Command-line interface for Firecrawl, the context API for AI agents: search, scrape, and interact with the web'
+    'Firecrawl CLI. Search, scrape and interact with the web from your terminal or any coding agent.'
   )
   .version(packageJson.version)
   .option(
@@ -372,18 +420,63 @@ program
     // Command-level credentials take precedence over root options.
     const globalOptions = thisCommand.opts();
     const commandOptions = actionCommand.opts();
-    if (commandOptions.apiKey || globalOptions.apiKey) {
-      updateConfig({ apiKey: commandOptions.apiKey || globalOptions.apiKey });
-    }
-    if (globalOptions.apiUrl) {
-      updateConfig({ apiUrl: globalOptions.apiUrl });
+    const commandName = actionCommand.name();
+    const parentCommandName = actionCommand.parent?.name();
+    const parentOpts =
+      commandName === 'stop' && parentCommandName === 'interact'
+        ? actionCommand.parent?.opts()
+        : undefined;
+    const isKeylessApiCommand =
+      commandName === 'scrape' ||
+      commandName === 'search' ||
+      commandName === 'parse' ||
+      commandName === 'interact' ||
+      (commandName === 'stop' && parentCommandName === 'interact');
+
+    const forceKeyless =
+      isKeylessApiCommand &&
+      Boolean(
+        commandOptions.keyless ||
+        commandOptions.anonymous ||
+        parentOpts?.keyless ||
+        parentOpts?.anonymous
+      );
+
+    if (forceKeyless) {
+      try {
+        validateKeylessOverride({
+          keyless: true,
+          apiKey:
+            commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey,
+          apiUrl:
+            commandOptions.apiUrl || parentOpts?.apiUrl || globalOptions.apiUrl,
+        });
+      } catch (error) {
+        console.error(
+          'Error:',
+          error instanceof Error ? error.message : String(error)
+        );
+        process.exit(1);
+      }
+    } else {
+      const effectiveApiKey =
+        commandOptions.apiKey || parentOpts?.apiKey || globalOptions.apiKey;
+      const effectiveApiUrl = parentOpts?.apiUrl || globalOptions.apiUrl;
+      if (effectiveApiKey) {
+        updateConfig({ apiKey: effectiveApiKey });
+      }
+      if (effectiveApiUrl) {
+        updateConfig({ apiUrl: effectiveApiUrl });
+      }
     }
 
     // Check if this command requires authentication
-    const commandName = actionCommand.name();
     if (commandName === 'scrape')
       resolveScrapeTarget(actionCommand.args, commandOptions);
-    if (AUTH_REQUIRED_COMMANDS.includes(commandName)) {
+    if (
+      AUTH_REQUIRED_COMMANDS.includes(commandName) &&
+      !commandOptions.dryRun
+    ) {
       // Skip auth for custom API URLs (e.g., local development)
       // Check both global and command-level options
       const { isCustomApiUrl } = await import('./utils/config');
@@ -411,7 +504,7 @@ function createScrapeCommand(): Command {
     .option('-H, --html', 'Output raw HTML (shortcut for --format html)')
     .option(
       '-f, --format <formats>',
-      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding. Single format outputs raw content; multiple formats output JSON.'
+      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links,images"). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, screenshot, summary, changeTracking, json, attributes, branding, network, parse. Single format outputs raw content; multiple formats output JSON.'
     )
     .option(
       '--max-pages <number>',
@@ -482,25 +575,139 @@ function createScrapeCommand(): Command {
     )
     .option('--schema <json>', 'JSON schema for structured extraction')
     .option('--schema-file <path>', 'Path to JSON schema file')
+    .addOption(
+      new Option(
+        '--network-urls <urls>',
+        'URL glob pattern(s) for network response capture (comma-separated or repeatable; adds the network format)'
+      ).argParser((value: string, previous: string[] = []) => [
+        ...previous,
+        value,
+      ])
+    )
+    .option(
+      '--parse-rules <json>',
+      'JSON object of CSS parse rules for deterministic extraction (adds the parse format)'
+    )
+    .option(
+      '--parse-rules-file <path>',
+      'Path to JSON file of CSS parse rules (adds the parse format)'
+    )
+    .option(
+      '--links-include-text',
+      'Include anchor text alongside link URLs in linksWithText (adds or upgrades the links format)',
+      false
+    )
     .option('--actions <json>', 'JSON actions array to run during scrape')
     .option('--actions-file <path>', 'Path to JSON actions file')
     .option('--proxy <proxy>', 'Proxy mode for scraping (e.g., auto, basic)')
+    .option(
+      '--stdin',
+      'Read newline-separated URLs from stdin (blank lines and # comments ignored)',
+      false
+    )
+    .option(
+      '--jsonl',
+      'Output one compact JSON record per line (NDJSON)',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
+    .option(
+      '--max-chars <n>',
+      'Truncate text content fields to at most N characters',
+      parseMaxChars
+    )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
 
     .action(async (positionalArgs, options) => {
       onlyMainContentFlag(options);
+      const keyless = Boolean(options.keyless || options.anonymous);
       const target = resolveScrapeTarget(positionalArgs ?? [], options);
       if (target.kind === 'alexandria') {
+        if (options.dryRun) {
+          const preview = buildDryRunPreview(
+            'POST',
+            '/v2/scrape',
+            {
+              apiKey: options.apiKey,
+              apiUrl: options.apiUrl,
+              keyless,
+              keylessCapable: false,
+            },
+            { alexandria: target.calls },
+            options.requestId
+              ? { 'x-request-id': options.requestId }
+              : undefined
+          );
+          emitDryRunPreview(preview, options);
+          return;
+        }
         await handleAlexandria(target.calls, options);
         return;
       }
-      const { urls, positionalFormats } = target;
+      const { positionalFormats } = target;
+      let urls = target.urls;
 
       let schema: Record<string, unknown> | undefined;
       let actions: Record<string, unknown>[] | undefined;
+      let parseRules: Record<string, unknown> | undefined;
+      let networkUrls: string[] | undefined;
+      let select: string[] | undefined;
 
       try {
+        if (options.select !== undefined) {
+          select = parseSelectFields(options.select);
+        }
         schema = parseJsonObject(options.schema, undefined, '--schema');
         actions = parseJsonArray(options.actions, undefined, '--actions');
+        if (
+          options.parseRules !== undefined &&
+          options.parseRulesFile !== undefined
+        ) {
+          throw new Error(
+            'Use either --parse-rules or --parse-rules-file, not both'
+          );
+        }
+        parseRules =
+          parseJsonObject(options.parseRules, undefined, '--parse-rules') ??
+          parseJsonObject(
+            undefined,
+            options.parseRulesFile,
+            '--parse-rules-file'
+          );
+        if (parseRules !== undefined) {
+          validateParseRules(parseRules);
+        }
+        if (options.networkUrls !== undefined) {
+          networkUrls = parseNetworkUrls(options.networkUrls);
+          validateNetworkUrls(networkUrls);
+        }
+        if (options.schemaFile) {
+          schema = parseJsonObject(
+            undefined,
+            options.schemaFile,
+            '--schema-file'
+          );
+        }
+        if (options.actionsFile) {
+          actions = parseJsonArray(
+            undefined,
+            options.actionsFile,
+            '--actions-file'
+          );
+        }
       } catch (error) {
         if (error instanceof Error) {
           console.error('Error:', error.message);
@@ -508,23 +715,8 @@ function createScrapeCommand(): Command {
         }
       }
 
-      if (options.schemaFile) {
-        schema = parseJsonObject(
-          undefined,
-          options.schemaFile,
-          '--schema-file'
-        );
-      }
-      if (options.actionsFile) {
-        actions = parseJsonArray(
-          undefined,
-          options.actionsFile,
-          '--actions-file'
-        );
-      }
-
       // Determine format
-      let format: string;
+      let format: string | undefined;
       if (positionalFormats.length > 0) {
         format = positionalFormats.join(',');
       } else if (options.html) {
@@ -533,23 +725,58 @@ function createScrapeCommand(): Command {
         format = 'summary';
       } else if (options.format) {
         format = options.format;
-      } else {
+      } else if (
+        networkUrls === undefined &&
+        parseRules === undefined &&
+        !options.linksIncludeText
+      ) {
         format = 'markdown';
       }
 
-      const scrapeOptions = parseScrapeOptions({
-        ...options,
-        url: urls[0],
-        format,
-      });
-      const scrapeOptionsWithExtensions = {
-        ...scrapeOptions,
+      // Validate scrape options before reading stdin so invalid flags fail fast
+      const baseScrapeOptions = {
+        ...parseScrapeOptions({
+          ...options,
+          url: urls[0] ?? 'https://example.com',
+          format,
+          networkUrls,
+          parseRules,
+        }),
         schema,
         actions,
         proxy: options.proxy,
+        jsonl: options.jsonl,
+        stdin: options.stdin,
+        select,
+        maxChars: options.maxChars,
+        keyless,
+        dryRun: options.dryRun,
+      };
+      try {
+        buildScrapeParams(baseScrapeOptions);
+      } catch (error) {
+        console.error(
+          'Error:',
+          error instanceof Error ? error.message : 'Unknown error occurred'
+        );
+        process.exit(1);
+      }
+
+      if (options.stdin) {
+        const stdinUrls = await readUrlsFromStream();
+        urls = mergeAndNormalizeUrls([urls, stdinUrls]);
+        if (urls.length === 0) {
+          console.error('Error: No URLs provided on stdin.');
+          process.exit(1);
+        }
+      }
+
+      const scrapeOptionsWithExtensions = {
+        ...baseScrapeOptions,
+        url: urls[0],
       };
 
-      if (urls.length === 1) {
+      if (urls.length === 1 && !options.jsonl) {
         await handleScrapeCommand(scrapeOptionsWithExtensions);
       } else {
         await handleMultiScrapeCommand(urls, scrapeOptionsWithExtensions);
@@ -598,7 +825,7 @@ function createDownloadCommand(): Command {
     .option('--allow-subdomains', 'Include subdomains', false)
     .option(
       '-f, --format <formats>',
-      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, summary, json'
+      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, summary, json'
     )
     .option('-H, --html', 'Download as HTML (shortcut for --format html)')
     .option(
@@ -755,6 +982,11 @@ function createCrawlCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positionalUrlOrJobId, options) => {
       // Use positional argument if provided, otherwise use --url option
       const urlOrJobId = positionalUrlOrJobId || options.url;
@@ -822,6 +1054,7 @@ function createCrawlCommand(): Command {
         scrapeOptions,
         webhook,
         cancel: options.cancel,
+        dryRun: options.dryRun,
       };
 
       await handleCrawlCommand(crawlOptions);
@@ -841,11 +1074,16 @@ function createBatchScrapeCommand(): Command {
     .argument('[urls-or-job-id...]', 'URLs to scrape, or a job ID to check')
     .option(
       '--urls-file <path>',
-      'File with one URL per line (blank lines and # comments ignored)'
+      'File with one URL per line, or "-" to read from stdin (blank lines and # comments ignored)'
+    )
+    .option(
+      '--stdin',
+      'Read newline-separated URLs from stdin (blank lines and # comments ignored)',
+      false
     )
     .option(
       '-f, --format <formats>',
-      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, screenshot, summary, changeTracking, json, attributes, branding'
+      'Output format(s), comma-separated (default: markdown). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, screenshot, summary, changeTracking, json, attributes, branding, network, parse'
     )
     .option(
       '--only-main-content',
@@ -873,6 +1111,28 @@ function createBatchScrapeCommand(): Command {
     .option(
       '--prompt <text>',
       'Extraction prompt for the json format (adds the json format)'
+    )
+    .addOption(
+      new Option(
+        '--network-urls <urls>',
+        'URL glob pattern(s) for network response capture (comma-separated or repeatable; adds the network format)'
+      ).argParser((value: string, previous: string[] = []) => [
+        ...previous,
+        value,
+      ])
+    )
+    .option(
+      '--parse-rules <json>',
+      'JSON object of CSS parse rules for deterministic extraction (adds the parse format)'
+    )
+    .option(
+      '--parse-rules-file <path>',
+      'Path to JSON file of CSS parse rules (adds the parse format)'
+    )
+    .option(
+      '--links-include-text',
+      'Include anchor text alongside link URLs in linksWithText (adds or upgrades the links format)',
+      false
     )
     .option(
       '--scrape-options <json>',
@@ -911,24 +1171,59 @@ function createBatchScrapeCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positional: string[], options, command: Command) => {
       const jobId =
-        positional.length === 1 && isJobId(positional[0])
+        positional.length === 1 &&
+        isJobId(positional[0]) &&
+        !options.stdin &&
+        !options.urlsFile
           ? positional[0]
           : undefined;
 
       let urls: string[] = [];
       let schema: Record<string, unknown> | undefined;
+      let parseRules: Record<string, unknown> | undefined;
+      let networkUrls: string[] | undefined;
       let scrapeOptions: Record<string, unknown> | undefined;
       let webhook: string | Record<string, unknown> | undefined;
 
       try {
         if (!jobId) {
-          urls = collectBatchScrapeUrls(positional, options.urlsFile);
+          urls = await collectBatchScrapeUrlsAsync(positional, {
+            urlsFile: options.urlsFile,
+            stdin: options.stdin,
+          });
         }
         schema =
           parseJsonObject(options.schema, undefined, '--schema') ??
           parseJsonObject(undefined, options.schemaFile, '--schema-file');
+        if (
+          options.parseRules !== undefined &&
+          options.parseRulesFile !== undefined
+        ) {
+          throw new Error(
+            'Use either --parse-rules or --parse-rules-file, not both'
+          );
+        }
+        parseRules =
+          parseJsonObject(options.parseRules, undefined, '--parse-rules') ??
+          parseJsonObject(
+            undefined,
+            options.parseRulesFile,
+            '--parse-rules-file'
+          );
+        if (parseRules !== undefined) {
+          validateParseRules(parseRules);
+        }
+        if (options.networkUrls !== undefined) {
+          networkUrls = parseNetworkUrls(options.networkUrls);
+          validateNetworkUrls(networkUrls);
+        }
         scrapeOptions =
           parseJsonObject(
             options.scrapeOptions,
@@ -968,10 +1263,15 @@ function createBatchScrapeCommand(): Command {
         maxAge: options.maxAge,
         schema,
         prompt: options.prompt,
+        networkUrls,
+        parseRules,
+        linksIncludeText: options.linksIncludeText,
         scrapeOptions,
         webhook,
         maxConcurrency: options.maxConcurrency,
         ignoreInvalidUrls: options.ignoreInvalidUrls,
+        stdin: options.stdin,
+        dryRun: options.dryRun,
       });
     });
 
@@ -1017,7 +1317,21 @@ function createMapCommand(): Command {
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON link object per line (NDJSON)',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (positionalUrl, options) => {
       // Use positional URL if provided, otherwise use --url option
       const url = positionalUrl || options.url;
@@ -1028,12 +1342,28 @@ function createMapCommand(): Command {
         process.exit(1);
       }
 
+      let select: string[] | undefined;
+      if (options.select !== undefined) {
+        try {
+          select = parseSelectFields(options.select);
+        } catch (error) {
+          console.error(
+            'Error:',
+            error instanceof Error ? error.message : String(error)
+          );
+          process.exit(1);
+        }
+      }
+
       const mapOptions = {
         urlOrJobId: url,
         wait: options.wait,
         output: options.output,
         json: options.json,
+        jsonl: options.jsonl,
+        select,
         pretty: options.pretty,
+        dryRun: options.dryRun,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
         limit: options.limit,
@@ -1062,7 +1392,7 @@ function createParseCommand(): Command {
     .option('-H, --html', 'Output raw HTML (shortcut for --format html)')
     .option(
       '-f, --format <formats>',
-      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links"). Available: markdown, html, rawHtml, links, images, summary, json, attributes. Single format outputs raw content; multiple formats output JSON.'
+      'Output format(s). Multiple formats can be specified with commas (e.g., "markdown,links"). Available: markdown, html, rawHtml, links, images, emails, phoneNumbers, summary, json, attributes. Single format outputs raw content; multiple formats output JSON.'
     )
     .option(
       '--only-main-content',
@@ -1095,6 +1425,17 @@ function createParseCommand(): Command {
     .option(
       '--timing',
       'Show request timing and other useful information',
+      false
+    )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
       false
     )
     .addHelpText(
@@ -1142,6 +1483,8 @@ Max upload size: 50 MB
         json: options.json,
         timing: options.timing,
         query: options.query,
+        keyless: Boolean(options.keyless || options.anonymous),
+        dryRun: options.dryRun,
       });
     });
 
@@ -1167,11 +1510,33 @@ function createSearchCommand(): Command {
     )
     .option(
       '--sources <sources>',
-      'Comma-separated sources: web, images, news, alexandria (default: web; with an API key, alexandria is always added)'
+      'Comma-separated sources: web, images, news, papers, alexandria (default: web; with an API key, alexandria is always added)'
     )
     .option(
       '--categories <categories>',
       'Comma-separated categories to filter: research, pdf, developer, gov (research filters web results to research-affiliated websites -- it is NOT the paper index; for papers use `firecrawl research search-papers`. developer searches an index of public repositories, GitHub issues, merged PRs, READMEs, and docs. gov searches US federal, state, and local government legal and regulatory sources and cannot be combined with other categories)'
+    )
+    .option(
+      '--include-domains <domains>',
+      'Comma-separated domains to restrict results to'
+    )
+    .option(
+      '--exclude-domains <domains>',
+      'Comma-separated domains to exclude from results'
+    )
+    .option(
+      '--from <date>',
+      'Inclusive lower date bound (YYYY-MM-DD; cannot be combined with --tbs)'
+    )
+    .option(
+      '--to <date>',
+      'Inclusive upper date bound (YYYY-MM-DD; cannot be combined with --tbs)'
+    )
+    .addOption(
+      new Option(
+        '--lane <lane>',
+        'Search lane: instant (default) or ultra'
+      ).choices(['instant', 'ultra'])
     )
     .option(
       '--tbs <value>',
@@ -1222,12 +1587,38 @@ function createSearchCommand(): Command {
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
     .option('-o, --output <path>', 'Output file path (default: stdout)')
-    // .option(
-    //   '-p, --pretty',
-    //   'Output as pretty JSON (default: human-readable)',
-    //   false
-    // )
+    .option('--pretty', 'Pretty print JSON output (implies --json)', false)
     .option('--json', 'Output as compact JSON', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON record per line (NDJSON)',
+      false
+    )
+    .option(
+      '--urls',
+      'Output one deduplicated result URL per line for Unix piping',
+      false
+    )
+    .option(
+      '--select <fields>',
+      'Comma-separated dot-path fields to include in JSON/JSONL output (implies --json)'
+    )
+    .option(
+      '--max-chars <n>',
+      'Truncate text content fields to at most N characters',
+      parseMaxChars
+    )
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     .action(async (query, toolQuery, options) => {
       const alexandriaOnly = toolQuery !== undefined;
       if (alexandriaOnly && query !== 'alexandria') {
@@ -1258,14 +1649,49 @@ function createSearchCommand(): Command {
           .map((s: string) => s.trim().toLowerCase()) as SearchSource[];
 
         // Validate sources
-        const validSources = ['web', 'images', 'news', 'alexandria'];
         for (const source of sources) {
-          if (!validSources.includes(source)) {
+          if (!VALID_SEARCH_SOURCES.includes(source)) {
             console.error(
-              `Error: Invalid source "${source}". Valid sources: ${validSources.join(', ')}`
+              `Error: Invalid source "${source}". Valid sources: ${VALID_SEARCH_SOURCES.join(', ')}`
             );
             process.exit(1);
           }
+        }
+      }
+
+      // Parse domain filters
+      let includeDomains: string[] | undefined;
+      if (options.includeDomains !== undefined) {
+        includeDomains = parseCommaList(options.includeDomains);
+        if (!includeDomains) {
+          console.error(
+            'Error: --include-domains requires at least one domain'
+          );
+          process.exit(1);
+        }
+      }
+      let excludeDomains: string[] | undefined;
+      if (options.excludeDomains !== undefined) {
+        excludeDomains = parseCommaList(options.excludeDomains);
+        if (!excludeDomains) {
+          console.error(
+            'Error: --exclude-domains requires at least one domain'
+          );
+          process.exit(1);
+        }
+      }
+
+      // Parse --select fields
+      let select: string[] | undefined;
+      if (options.select !== undefined) {
+        try {
+          select = parseSelectFields(options.select);
+        } catch (error) {
+          console.error(
+            'Error:',
+            error instanceof Error ? error.message : String(error)
+          );
+          process.exit(1);
         }
       }
 
@@ -1291,11 +1717,21 @@ function createSearchCommand(): Command {
       }
 
       // Parse scrape formats
-      let scrapeFormats: ScrapeFormat[] | undefined;
+      let scrapeFormats: SearchScrapeFormat[] | undefined;
       if (options.scrapeFormats) {
-        scrapeFormats = options.scrapeFormats
+        const requested: string[] = options.scrapeFormats
           .split(',')
-          .map((f: string) => f.trim()) as ScrapeFormat[];
+          .map((f: string) => f.trim());
+        const unsupported = requested.filter(
+          (f) => f === 'network' || f === 'parse'
+        );
+        if (unsupported.length > 0) {
+          console.error(
+            `Error: The ${unsupported.join(', ')} format${unsupported.length > 1 ? 's are' : ' is'} not supported by search. Use \`firecrawl scrape\` with --network-urls or --parse-rules instead.`
+          );
+          process.exit(1);
+        }
+        scrapeFormats = requested as SearchScrapeFormat[];
       }
 
       const searchOptions = {
@@ -1305,19 +1741,31 @@ function createSearchCommand(): Command {
         limit: options.limit,
         sources,
         categories,
+        includeDomains,
+        excludeDomains,
+        from: options.from,
+        to: options.to,
+        lane: options.lane,
         tbs: options.tbs,
         location: options.location,
         country: options.country,
         timeout: options.timeout,
         ignoreInvalidUrls: options.ignoreInvalidUrls,
         highlights: options.highlights,
+        enrichment: options.enrichment,
         scrape: options.scrape,
         scrapeFormats,
         onlyMainContent: onlyMainContentFlag(options),
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
+        keyless: Boolean(options.keyless || options.anonymous),
+        dryRun: options.dryRun,
         output: options.output,
         json: options.json,
+        jsonl: options.jsonl,
+        urls: options.urls,
+        select,
+        maxChars: options.maxChars,
         pretty: options.pretty,
       };
 
@@ -1337,6 +1785,14 @@ function createSearchCommand(): Command {
   searchCmd.option(
     '--no-domain-tools',
     'Disable domain matching; source selection still controls semantic tools'
+  );
+  searchCmd.option(
+    '--enrichment',
+    'Enable supplemental structured enrichment (data.additionalResults)'
+  );
+  searchCmd.option(
+    '--no-enrichment',
+    'Disable supplemental structured enrichment for this search'
   );
   searchCmd.addHelpText(
     'after',
@@ -1506,6 +1962,8 @@ Examples:
   $ firecrawl research related-papers pmcid:PMC12530322 --intent "in vivo delivery"
   $ firecrawl research read-paper doi:10.1016/j.neunet.2025.108095 --question "What was the sample size?"
   $ firecrawl research read-paper arxiv:1706.03762 --question "What is the attention mechanism?"
+  $ firecrawl research lookup-protein RPUSD3
+  $ firecrawl research lookup-protein Prkcb --organism "Mus musculus"
 `
     );
 
@@ -1689,6 +2147,39 @@ Examples:
         paperId,
         question: options.question,
         k: researchLimit(options),
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        pretty: options.pretty,
+      });
+    });
+
+  researchCmd
+    .command('lookup-protein')
+    .description(
+      'Look up one protein in UniProtKB/Swiss-Prot, the reviewed section of UniProt, and print what its curators state: subcellular location, function, and GO cellular-component terms. Each statement carries an evidence label and, where UniProt cites one, a pmid: paper ID that inspect-paper and read-paper accept. Only labels starting with "Experimental" are measurements. Not for free-text questions or lists of proteins; use search-papers for those. If a symbol names several proteins, the result lists candidates; run again with one accession.'
+    )
+    .argument(
+      '<protein>',
+      'One protein: a UniProt accession (P05771, or an isoform such as P05771-2), an entry name (KPCB_HUMAN), a gene symbol (PRKCB), or the exact protein name'
+    )
+    .option(
+      '--organism <organism>',
+      'Organism that scopes a gene symbol or protein name: an NCBI taxon ID (10090), a scientific name (Mus musculus), or a UniProt common name (Mouse). Default: human (9606). Accessions and entry names ignore it.'
+    )
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as compact JSON', false)
+    .option('--pretty', 'Pretty print JSON output', false)
+    .action(async (protein, options) => {
+      await handleLookupProteinCommand({
+        protein,
+        organism: options.organism,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
         output: options.output,
@@ -1968,6 +2459,11 @@ function createAgentCommand(): Command {
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .option('--pretty', 'Pretty print JSON output', false)
+    .option(
+      '--dry-run',
+      'Validate options and preview the API request without sending it',
+      false
+    )
     // Alexandria beta: agent threads (spark-2).
     .addOption(
       new Option(
@@ -2174,6 +2670,7 @@ function createAgentCommand(): Command {
         output: options.output,
         json: options.json,
         pretty: options.pretty,
+        dryRun: options.dryRun,
         webhook,
         exchange: Object.values(exchange).some((value) => value !== undefined)
           ? exchange
@@ -2276,6 +2773,8 @@ Explicit subcommands:
   $ firecrawl browser execute "open https://example.com"
   $ firecrawl browser list active
   $ firecrawl browser close
+  $ firecrawl browser profiles
+  $ firecrawl browser profiles delete <name>
 
   By default, commands are sent to agent-browser (pre-installed in every sandbox).
   Use --python or --node to run Playwright code instead.
@@ -2517,7 +3016,125 @@ Examples:
       });
     });
 
+  browserCmd.addCommand(createProfilesCommand('browser'));
+
   return browserCmd;
+}
+
+async function ensureProfilesAuthenticated(options: {
+  apiKey?: string;
+  apiUrl?: string;
+}): Promise<void> {
+  if (options.apiKey) {
+    updateConfig({ apiKey: options.apiKey });
+  }
+  const normalizedApiUrl =
+    options.apiUrl?.trim().replace(/\/+$/, '') || undefined;
+  if (normalizedApiUrl) {
+    updateConfig({ apiUrl: normalizedApiUrl });
+  }
+  const { isCustomApiUrl } = await import('./utils/config');
+  if (!isCustomApiUrl(normalizedApiUrl)) {
+    await ensureAuthenticated();
+  }
+}
+
+function createProfilesCommand(parentName: 'interact' | 'browser'): Command {
+  const profilesCmd = new Command('profiles')
+    .description('Manage saved browser profiles')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option('--jsonl', 'Output one JSON object per profile per line', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .addHelpText(
+      'after',
+      `
+Examples:
+  $ firecrawl ${parentName} profiles
+  $ firecrawl ${parentName} profiles list --json --pretty
+  $ firecrawl ${parentName} profiles delete my-profile
+`
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesList({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+      });
+    });
+
+  profilesCmd
+    .command('list')
+    .description('List saved browser profiles')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option('--jsonl', 'Output one JSON object per profile per line', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesList({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+      });
+    });
+
+  profilesCmd
+    .command('delete')
+    .description('Delete a saved browser profile')
+    .argument('<name>', 'Name of the profile to delete')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option('--json', 'Output as JSON format', false)
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .action(async (name: string, _opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await ensureProfilesAuthenticated(options);
+      await handleInteractProfilesDelete(name, {
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        output: options.output,
+        json: options.json,
+        pretty: options.pretty,
+      });
+    });
+
+  return profilesCmd;
 }
 
 /**
@@ -2548,6 +3165,12 @@ function createInteractCommand(): Command {
       'Firecrawl API key (overrides global --api-key)'
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .addHelpText(
@@ -2571,6 +3194,11 @@ function createInteractCommand(): Command {
     $ firecrawl interact -c "await page.title()"
     $ firecrawl interact -c "print(await page.title())" --python
     $ firecrawl interact -c "snapshot" --bash
+
+  Saved browser profiles:
+
+    $ firecrawl interact profiles
+    $ firecrawl interact profiles delete my-profile
 `
     )
     .action(async (positionalArgs: string[], options) => {
@@ -2626,6 +3254,7 @@ function createInteractCommand(): Command {
         timeout: options.timeout,
         apiKey: options.apiKey,
         apiUrl: options.apiUrl,
+        keyless: Boolean(options.keyless || options.anonymous),
         output: options.output,
         json: options.json,
       });
@@ -2640,6 +3269,12 @@ function createInteractCommand(): Command {
       'Firecrawl API key (overrides global --api-key)'
     )
     .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .option(
+      '--keyless',
+      'Use the keyless free tier, ignoring stored credentials and FIRECRAWL_API_KEY',
+      false
+    )
+    .option('--anonymous', 'Alias for --keyless', false)
     .option('-o, --output <path>', 'Output file path (default: stdout)')
     .option('--json', 'Output as JSON format', false)
     .addHelpText(
@@ -2650,17 +3285,96 @@ Examples:
   $ firecrawl interact stop <scrape-id>
 `
     )
-    .action(async (scrapeId, options) => {
+    .action(async (scrapeId, options, command: Command) => {
+      const parentOpts = command.parent?.opts() ?? {};
       await handleInteractStop({
         scrapeId,
-        apiKey: options.apiKey,
-        apiUrl: options.apiUrl,
+        apiKey: options.apiKey ?? parentOpts.apiKey,
+        apiUrl: options.apiUrl ?? parentOpts.apiUrl,
+        keyless: Boolean(
+          options.keyless ||
+          options.anonymous ||
+          parentOpts.keyless ||
+          parentOpts.anonymous
+        ),
         output: options.output,
         json: options.json,
       });
     });
 
+  interactCmd.addCommand(createProfilesCommand('interact'));
+
   return interactCmd;
+}
+
+/**
+ * Create and configure the activity command (alias: logs)
+ */
+function createActivityCommand(): Command {
+  return new Command('activity')
+    .alias('logs')
+    .description('View recent team API activity (last 24 hours)')
+    .option(
+      '--endpoint <endpoint>',
+      `Filter by endpoint (${ACTIVITY_ENDPOINTS.join(', ')})`,
+      parseActivityEndpoint
+    )
+    .option(
+      '--limit <number>',
+      'Maximum number of items to return (1-100, default: 50)',
+      parseActivityLimit
+    )
+    .option('--cursor <cursor>', 'Pagination cursor from a previous response')
+    .option('--follow', 'Poll continuously for new activity items', false)
+    .option(
+      '--interval <seconds>',
+      'Poll interval in seconds for --follow (1-300, default: 10)',
+      parseActivityInterval
+    )
+    .option('--json', 'Output API response as JSON', false)
+    .option(
+      '--jsonl',
+      'Output one compact JSON object per activity item per line',
+      false
+    )
+    .option(
+      '--pretty',
+      'Pretty print JSON output (only applies with --json)',
+      false
+    )
+    .option('-o, --output <path>', 'Output file path (default: stdout)')
+    .option(
+      '-k, --api-key <key>',
+      'Firecrawl API key (overrides global --api-key)'
+    )
+    .option('--api-url <url>', 'API URL (overrides global --api-url)')
+    .addHelpText(
+      'after',
+      `
+Examples:
+  $ firecrawl activity
+  $ firecrawl logs --endpoint scrape --limit 20
+  $ firecrawl activity --follow --interval 5
+  $ firecrawl activity --follow --jsonl
+  $ firecrawl activity --cursor <cursor>
+`
+    )
+    .action(async (_opts, command: Command) => {
+      const options = command.optsWithGlobals();
+      await handleActivityCommand({
+        endpoint: options.endpoint,
+        limit: options.limit,
+        cursor: options.cursor,
+        follow: options.follow,
+        interval: options.interval,
+        json: options.json,
+        jsonl: options.jsonl,
+        pretty: options.pretty,
+        output: options.output,
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+      });
+    });
 }
 
 // Add core commands to main program
@@ -2688,11 +3402,6 @@ program.addCommand(createInteractCommand());
 // Hidden: deprecated browser command (still works, just not in --help)
 program.addCommand(createBrowserCommand(), { hidden: true });
 
-// Hidden: `firecrawl create <kind>` — scaffolds Firecrawl starter projects.
-// Undocumented until `firecrawl-agent-cli` is published to npm; flip to
-// visible by removing `{ hidden: true }`.
-program.addCommand(createCreateCommand(), { hidden: true });
-
 // Experimental: download command
 const experimental = new Command('experimental')
   .description('Experimental commands (download)')
@@ -2704,35 +3413,78 @@ Shorthand: "firecrawl x" is an alias for "firecrawl experimental".
 `
   );
 experimental.addCommand(createDownloadCommand());
-program.addCommand(createSqlCommand(), { hidden: true });
-experimental.addCommand(createSqlCommand(), { hidden: true });
 program.addCommand(experimental);
 
-program
-  .command('config')
-  .description('Configure Firecrawl (login if not authenticated)')
-  .option(
-    '-k, --api-key <key>',
-    'Provide API key directly (skips interactive flow)'
-  )
-  .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
-  .option(
-    '--web-url <url>',
-    'Web URL for browser login (default: https://www.firecrawl.dev)'
-  )
-  .option(
-    '-m, --method <method>',
-    'Login method: "browser" or "manual" (default: interactive prompt)'
-  )
-  .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
-  .action(async (options) => {
-    await configure({
-      apiKey: options.apiKey,
-      apiUrl: options.apiUrl,
-      webUrl: options.webUrl,
-      method: options.browser ? 'browser' : options.method,
+function registerLoginOptions(
+  cmd: Command,
+  handler: (options: {
+    apiKey?: string;
+    apiUrl?: string;
+    webUrl?: string;
+    method?: string;
+    browser?: boolean;
+    device?: boolean;
+    noBrowser?: boolean;
+  }) => Promise<void>
+): Command {
+  let sawBrowser = false;
+  let sawNoBrowser = false;
+
+  return cmd
+    .option(
+      '-k, --api-key <key>',
+      'Provide API key directly (skips interactive flow)'
+    )
+    .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
+    .option(
+      '--web-url <url>',
+      'Web URL for login (default: https://www.firecrawl.dev)'
+    )
+    .option(
+      '-m, --method <method>',
+      'Login method: "browser", "device", or "manual" (default: interactive prompt, or device in headless environments)'
+    )
+    .option(
+      '-b, --browser',
+      'Login via browser (shortcut for --method browser)'
+    )
+    .option(
+      '--device',
+      'Login via RFC 8628 device code (shortcut for --method device)'
+    )
+    .option('--no-browser', 'Do not open a local browser automatically')
+    .on('option:browser', () => {
+      sawBrowser = true;
+    })
+    .on('option:no-browser', () => {
+      sawNoBrowser = true;
+    })
+    .action(async (options) => {
+      const explicitBrowser = sawBrowser || options.browser === true;
+      const explicitNoBrowser = sawNoBrowser || options.browser === false;
+      sawBrowser = false;
+      sawNoBrowser = false;
+
+      await handler({
+        apiKey: options.apiKey,
+        apiUrl: options.apiUrl,
+        webUrl: options.webUrl,
+        method: options.method,
+        browser: explicitBrowser ? true : undefined,
+        device: options.device,
+        noBrowser: explicitNoBrowser ? true : undefined,
+      });
     });
-  });
+}
+
+registerLoginOptions(
+  program
+    .command('config')
+    .description('Configure Firecrawl (login if not authenticated)'),
+  async (options) => {
+    await configure(options);
+  }
+);
 
 program
   .command('view-config')
@@ -2741,32 +3493,17 @@ program
     await viewConfig();
   });
 
-program
-  .command('login')
-  .description('Login to Firecrawl (alias for config)')
-  .option(
-    '-k, --api-key <key>',
-    'Provide API key directly (skips interactive flow)'
-  )
-  .option('--api-url <url>', 'API URL (default: https://api.firecrawl.dev)')
-  .option(
-    '--web-url <url>',
-    'Web URL for browser login (default: https://www.firecrawl.dev)'
-  )
-  .option(
-    '-m, --method <method>',
-    'Login method: "browser" or "manual" (default: interactive prompt)'
-  )
-  .option('-b, --browser', 'Login via browser (shortcut for --method browser)')
-  .action(async (options) => {
+registerLoginOptions(
+  program.command('login').description('Login to Firecrawl (alias for config)'),
+  async (options) => {
     const globalOptions = program.opts();
     await handleLoginCommand({
+      ...options,
       apiKey: options.apiKey ?? globalOptions.apiKey,
       apiUrl: options.apiUrl ?? globalOptions.apiUrl,
-      webUrl: options.webUrl,
-      method: options.browser ? 'browser' : options.method,
     });
-  });
+  }
+);
 
 program
   .command('logout')
@@ -2923,14 +3660,48 @@ program
   .description(
     'Show version, auth status, concurrency, and credits (same as --status)'
   )
-  .action(async () => {
-    await handleStatusCommand();
+  .option(
+    '-k, --api-key <key>',
+    'Firecrawl API key (overrides global --api-key)'
+  )
+  .option('--api-url <url>', 'API URL (overrides global --api-url)')
+  .option('--json', 'Output as JSON format', false)
+  .option(
+    '--pretty',
+    'Pretty print JSON output (only applies with --json)',
+    false
+  )
+  .action(async (_options, command) => {
+    const opts = command.optsWithGlobals();
+    await handleStatusCommand({
+      json: opts.json,
+      pretty: opts.pretty,
+      apiKey: opts.apiKey,
+      apiUrl: opts.apiUrl,
+    });
   });
 
-program
+program.addCommand(createActivityCommand());
+
+const creditUsageCmd = program
   .command('credit-usage')
   .alias('credits')
-  .description('Get team credit usage information')
+  .description('Get current or historical team credit usage')
+  .option('--historical', 'Show historical credit usage over the last 90 days')
+  .addOption(
+    new Option(
+      '--bin <period>',
+      'Period length for historical usage: month (default) or day (implies --historical)'
+    ).choices(['month', 'day'])
+  )
+  .option(
+    '--by-endpoint',
+    'Break historical usage down by endpoint (implies --historical)'
+  )
+  .option(
+    '--by-api-key',
+    'Break historical usage down by API key (implies --historical)'
+  )
   .option(
     '-k, --api-key <key>',
     'Firecrawl API key (overrides global --api-key)'
@@ -2943,8 +3714,72 @@ program
     'Pretty print JSON output (only applies with --json)',
     false
   )
+  .addHelpText(
+    'after',
+    `
+Examples:
+  $ firecrawl credit-usage
+  $ firecrawl credit-usage history
+  $ firecrawl credit-usage history --bin day
+  $ firecrawl credit-usage history --by-endpoint
+  $ firecrawl credit-usage history --by-api-key --json --pretty
+  $ firecrawl credit-usage --historical --bin day --by-endpoint
+`
+  )
   .action(async (options) => {
     await handleCreditUsageCommand(options);
+  });
+
+creditUsageCmd
+  .command('history')
+  .description('Show historical credit usage over the last 90 days')
+  .addOption(
+    new Option(
+      '--bin <period>',
+      'Period length: month (default) or day'
+    ).choices(['month', 'day'])
+  )
+  .option('--by-endpoint', 'Break historical usage down by endpoint')
+  .option('--by-api-key', 'Break historical usage down by API key')
+  .option(
+    '-k, --api-key <key>',
+    'Firecrawl API key (overrides global --api-key)'
+  )
+  .option('--api-url <url>', 'API URL (overrides global --api-url)')
+  .option('-o, --output <path>', 'Output file path (default: stdout)')
+  .option('--json', 'Output as JSON format')
+  .option('--pretty', 'Pretty print JSON output (only applies with --json)')
+  .action(async (_opts, command: Command) => {
+    const parentOpts = creditUsageCmd.opts();
+    const globalOpts = program.opts();
+    const subOpts = command.opts();
+    const apiKey = subOpts.apiKey ?? parentOpts.apiKey ?? globalOpts.apiKey;
+    const apiUrl = subOpts.apiUrl ?? parentOpts.apiUrl ?? globalOpts.apiUrl;
+
+    if (apiKey) {
+      updateConfig({ apiKey });
+    }
+    if (apiUrl) {
+      updateConfig({ apiUrl });
+    }
+
+    // Subcommands are not matched by AUTH_REQUIRED_COMMANDS in root preAction.
+    const { isCustomApiUrl } = await import('./utils/config');
+    if (!isCustomApiUrl(apiUrl)) {
+      await ensureAuthenticated();
+    }
+
+    await handleCreditUsageCommand({
+      historical: true,
+      bin: subOpts.bin ?? parentOpts.bin,
+      byEndpoint: Boolean(subOpts.byEndpoint || parentOpts.byEndpoint),
+      byApiKey: Boolean(subOpts.byApiKey || parentOpts.byApiKey),
+      apiKey,
+      apiUrl,
+      output: subOpts.output ?? parentOpts.output,
+      json: Boolean(subOpts.json || parentOpts.json),
+      pretty: Boolean(subOpts.pretty || parentOpts.pretty),
+    });
   });
 
 program
@@ -2998,6 +3833,12 @@ Exits 1 if any check fails.
 program
   .command('update')
   .description('Update the Firecrawl CLI to the latest release')
+  .option(
+    '--check',
+    'Check whether a newer CLI version is available without updating',
+    false
+  )
+  .option('--json', 'Output check result as JSON (with --check)', false)
   .option('--enable-auto', 'Turn automatic background updates on')
   .option('--disable-auto', 'Turn automatic background updates off')
   .option(
@@ -3043,7 +3884,13 @@ async function main() {
 
   // Handle --status flag
   if (args.includes('--status') && shouldShowGlobalStatus(args)) {
-    await handleStatusCommand();
+    const statusArgs = extractGlobalStatusArgs(args);
+    await handleStatusCommand({
+      json: args.includes('--json'),
+      pretty: args.includes('--pretty'),
+      apiKey: statusArgs.apiKey,
+      apiUrl: statusArgs.apiUrl,
+    });
     return;
   }
 

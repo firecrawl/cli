@@ -12,6 +12,7 @@ import {
 import { writeOutput } from '../utils/output';
 import { getApiKey, getConfig } from '../utils/config';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 type Selectors = Record<string, unknown>;
 type ListOptions = AlexandriaOptions & {
@@ -94,7 +95,7 @@ async function requestCategories(
     'https://api.firecrawl.dev'
   ).replace(/\/$/, '');
   try {
-    const response = await fetch(`${base}/exchange/discover`, {
+    const response = await apiFetch(`${base}/exchange/discover`, {
       headers: {
         Authorization: `Bearer ${getApiKey(options.apiKey)}`,
         'X-Request-ID': requestId,

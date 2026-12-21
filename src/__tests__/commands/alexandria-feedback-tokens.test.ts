@@ -125,6 +125,44 @@ describe('alexandria feedback tokens in the CLI', () => {
     errors.mockRestore();
   });
 
+  it('keeps an enrich router token for the session rating without printing a ref', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(getClient).mockReturnValue({
+      scrape: vi.fn().mockResolvedValue({
+        creditsCost: 0,
+        alexandria: [
+          {
+            provider: 'firecrawl',
+            capability: 'enrich/auto',
+            feedbackToken: 'tok-auto',
+            data: {},
+          },
+          {
+            provider: 'firecrawl',
+            capability: 'enrich/waterfall',
+            feedbackToken: 'tok-waterfall',
+            data: {},
+          },
+        ],
+      }),
+    } as any);
+    await requestAlexandria(
+      [
+        { provider: 'firecrawl', capability: 'enrich/auto', options: {} },
+        { provider: 'firecrawl', capability: 'enrich/waterfall', options: {} },
+      ],
+      {}
+    );
+    expect(readFeedbackTokens(scope).map((entry) => entry.token)).toEqual([
+      'tok-auto',
+      'tok-waterfall',
+    ]);
+    expect(
+      errors.mock.calls.map((call) => String(call[0])).join('\n')
+    ).not.toContain('Feedback ref');
+    errors.mockRestore();
+  });
+
   it('sends the stored tokens and clears them on success', async () => {
     recordFeedbackTokens(scope, ['tok-1', 'tok-2']);
     const result = await executeEndpointFeedback(base);

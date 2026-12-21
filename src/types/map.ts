@@ -17,6 +17,12 @@ export interface MapOptions {
   output?: string;
   /** Output as JSON format */
   json?: boolean;
+  /** Output one compact JSON link object per line (NDJSON) */
+  jsonl?: boolean;
+  /** Dot-path fields to project from JSON/JSONL link objects */
+  select?: string[];
+  /** Preview the API request locally without sending it */
+  dryRun?: boolean;
   /** Pretty print JSON output */
   pretty?: boolean;
   /** Maximum URLs to discover */

@@ -10,12 +10,17 @@ export interface GlobalConfig {
   timeoutMs?: number;
   maxRetries?: number;
   backoffFactor?: number;
+  /** True when apiKey is an access token of the stored device login. */
+  oauthLogin?: boolean;
 }
 
 /**
  * Global configuration instance
  */
 let globalConfig: GlobalConfig = {};
+
+/** Access tokens this process has used for the stored device login. */
+const oauthTokens = new Set<string>();
 
 /**
  * Initialize global configuration
@@ -26,11 +31,14 @@ export function initializeConfig(config: Partial<GlobalConfig> = {}): void {
   // Priority: provided config > env vars > stored credentials
   const storedCredentials = loadCredentials();
 
+  const apiKey =
+    config.apiKey || process.env.FIRECRAWL_API_KEY || storedCredentials?.apiKey;
+  const oauthToken = apiKey ? undefined : storedCredentials?.oauth?.accessToken;
+  if (oauthToken) oauthTokens.add(oauthToken);
+
   globalConfig = {
-    apiKey:
-      config.apiKey ||
-      process.env.FIRECRAWL_API_KEY ||
-      storedCredentials?.apiKey,
+    apiKey: apiKey || oauthToken,
+    oauthLogin: oauthToken ? true : undefined,
     apiUrl:
       config.apiUrl ||
       process.env.FIRECRAWL_API_URL ||
@@ -56,6 +64,12 @@ export function updateConfig(config: Partial<GlobalConfig>): void {
     ...globalConfig,
     ...config,
   };
+  if ('apiKey' in config && config.oauthLogin === undefined) {
+    globalConfig.oauthLogin = undefined;
+  }
+  if (globalConfig.oauthLogin && globalConfig.apiKey) {
+    oauthTokens.add(globalConfig.apiKey);
+  }
 }
 
 /**
@@ -69,16 +83,61 @@ export function getApiKey(providedKey?: string): string | undefined {
 
   // Fallback to stored credentials if not already loaded
   const storedCredentials = loadCredentials();
-  return storedCredentials?.apiKey;
+  return storedCredentials?.apiKey || storedCredentials?.oauth?.accessToken;
+}
+
+/**
+ * True when the credential in use (or providedKey, when given) is an access
+ * token of the stored device login, so requests must go through token refresh.
+ */
+export function isUsingOAuthLogin(providedKey?: string): boolean {
+  if (!globalConfig.apiKey) {
+    if (process.env.FIRECRAWL_API_KEY) return false;
+    const stored = loadCredentials();
+    const token = stored?.apiKey ? undefined : stored?.oauth?.accessToken;
+    return !!token && (providedKey === undefined || providedKey === token);
+  }
+  if (!globalConfig.oauthLogin) return false;
+  return providedKey === undefined || oauthTokens.has(providedKey);
+}
+
+/**
+ * Stable identity of the credential in use: the API key, or the device login,
+ * whose access tokens rotate.
+ */
+export function getCredentialIdentity(
+  providedKey?: string
+): string | undefined {
+  if (isUsingOAuthLogin(providedKey)) {
+    const oauth = loadCredentials()?.oauth;
+    return `device-login:${oauth?.loginId ?? oauth?.webUrl ?? ''}`;
+  }
+  return getApiKey(providedKey);
+}
+
+/**
+ * The API key to hand to other tools (MCP configs, .env files, launched
+ * agents). Short-lived OAuth access tokens are never handed out.
+ */
+export function getPortableApiKey(): string | undefined {
+  return isUsingOAuthLogin() ? undefined : getApiKey();
 }
 
 const DEFAULT_API_URL = 'https://api.firecrawl.dev';
 
 /**
+ * What to do when a command needs an account and none is configured. Browser
+ * login leads because it asks nothing on stdin, so an agent or script can run
+ * it; the person only has to open the printed URL.
+ */
+export const LOGIN_GUIDANCE =
+  'Run "firecrawl login --browser" to sign in: it needs no terminal input, prints a sign-in URL for the user to open, and waits up to 5 minutes for approval. Or set FIRECRAWL_API_KEY, or pass --api-key.';
+
+/**
  * Check if using a custom (non-cloud) API URL
  */
 export function isCustomApiUrl(apiUrl?: string): boolean {
-  const url = apiUrl || globalConfig.apiUrl;
+  const url = (apiUrl || globalConfig.apiUrl)?.trim().replace(/\/+$/, '');
   return !!url && url !== DEFAULT_API_URL;
 }
 
@@ -94,9 +153,7 @@ export function validateConfig(apiKey?: string): void {
 
   const key = getApiKey(apiKey);
   if (!key) {
-    throw new Error(
-      'API key is required. Set FIRECRAWL_API_KEY environment variable, use --api-key flag, or run "firecrawl config" to set the API key.'
-    );
+    throw new Error(`Not authenticated. ${LOGIN_GUIDANCE}`);
   }
 }
 
@@ -105,4 +162,5 @@ export function validateConfig(apiKey?: string): void {
  */
 export function resetConfig(): void {
   globalConfig = {};
+  oauthTokens.clear();
 }

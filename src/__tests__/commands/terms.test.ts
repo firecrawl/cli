@@ -4,6 +4,7 @@ import { requestTerms } from '../../commands/terms';
 vi.mock('../../utils/config', () => ({
   getApiKey: () => 'fc-test',
   getConfig: () => ({ apiUrl: 'https://api.example.test' }),
+  isUsingOAuthLogin: () => false,
 }));
 afterEach(() => vi.unstubAllGlobals());
 const digest = 'a'.repeat(64);

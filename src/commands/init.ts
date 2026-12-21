@@ -10,9 +10,15 @@ import {
   PACKAGE_MANAGERS,
   type PackageManager,
 } from '../utils/package-manager';
-import { isAuthenticated, browserLogin, interactiveLogin } from '../utils/auth';
-import { saveCredentials } from '../utils/credentials';
-import { updateConfig, getApiKey } from '../utils/config';
+import {
+  isAuthenticated,
+  browserLogin,
+  interactiveLogin,
+  persistLogin,
+  type LoginResult,
+} from '../utils/auth';
+import { loadCredentials } from '../utils/credentials';
+import { getApiKey } from '../utils/config';
 import {
   buildSkillsInstallArgs,
   cleanNpmEnv,
@@ -36,6 +42,8 @@ import {
   type WebAgent,
 } from '../utils/web-defaults';
 import { installMcp } from './setup';
+
+const DEFAULT_LOGIN_API_URL = 'https://api.firecrawl.dev';
 import {
   bold,
   dim,
@@ -452,11 +460,16 @@ function installGlobalCli(): boolean {
   }
 }
 
+/** Store an API key like "firecrawl login --api-key", replacing a device login. */
+async function persistApiKey(apiKey: string): Promise<void> {
+  const apiUrl = loadCredentials()?.apiUrl || DEFAULT_LOGIN_API_URL;
+  await persistLogin({ apiKey, apiUrl }, apiUrl);
+}
+
 export async function stepAuth(options: InitOptions): Promise<boolean> {
   if (options.apiKey) {
     try {
-      saveCredentials({ apiKey: options.apiKey });
-      updateConfig({ apiKey: options.apiKey });
+      await persistApiKey(options.apiKey);
       console.log(`  ${green}✓${reset} Authenticated with provided API key\n`);
       return true;
     } catch (error) {
@@ -497,17 +510,19 @@ export async function stepAuth(options: InitOptions): Promise<boolean> {
   }
 
   try {
-    let result: { apiKey: string; apiUrl?: string; teamName?: string };
+    let result: LoginResult;
     if (method === 'browser') {
       result = await browserLogin();
     } else {
       result = await interactiveLogin();
     }
 
-    saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-    updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
+    await persistLogin(result, DEFAULT_LOGIN_API_URL);
 
-    const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
+    const teamSuffix =
+      'teamName' in result && result.teamName
+        ? ` (Team: ${result.teamName})`
+        : '';
     console.log(`  ${green}✓${reset} Authenticated${teamSuffix}\n`);
     return true;
   } catch (error) {
@@ -662,12 +677,17 @@ async function stepIntegrations(
       }
       case 'env': {
         console.log(`\n  Pulling API key into .env...`);
+        const { handleEnvPullCommand, DEVICE_LOGIN_HAS_NO_KEY } =
+          await import('./env');
         try {
-          const { handleEnvPullCommand } = await import('./env');
           await handleEnvPullCommand({});
           console.log(`  ${green}✓${reset} .env updated`);
-        } catch {
-          console.error('  Failed to update .env. Run "firecrawl env" later.');
+        } catch (error) {
+          console.error(
+            error instanceof Error && error.message === DEVICE_LOGIN_HAS_NO_KEY
+              ? `  Skipped .env: ${error.message}`
+              : '  Failed to update .env. Run "firecrawl env" later.'
+          );
         }
         break;
       }
@@ -996,8 +1016,7 @@ async function runNonInteractive(options: InitOptions): Promise<void> {
     if (options.apiKey) {
       console.log(`${stepLabel()} Authenticating with API key...`);
       try {
-        saveCredentials({ apiKey: options.apiKey });
-        updateConfig({ apiKey: options.apiKey });
+        await persistApiKey(options.apiKey);
         console.log(`${green}✓${reset} Authenticated\n`);
       } catch (error) {
         console.error(
@@ -1012,15 +1031,17 @@ async function runNonInteractive(options: InitOptions): Promise<void> {
     } else {
       console.log(`${stepLabel()} Authenticating with Firecrawl...`);
       try {
-        let result: { apiKey: string; apiUrl?: string; teamName?: string };
+        let result: LoginResult;
         if (options.browser) {
           result = await browserLogin();
         } else {
           result = await interactiveLogin();
         }
-        saveCredentials({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-        updateConfig({ apiKey: result.apiKey, apiUrl: result.apiUrl });
-        const teamSuffix = result.teamName ? ` (Team: ${result.teamName})` : '';
+        await persistLogin(result, DEFAULT_LOGIN_API_URL);
+        const teamSuffix =
+          'teamName' in result && result.teamName
+            ? ` (Team: ${result.teamName})`
+            : '';
         console.log(`${green}✓${reset} Authenticated${teamSuffix}\n`);
       } catch (error) {
         console.error(

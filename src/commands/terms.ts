@@ -1,7 +1,8 @@
 import { Command } from 'commander';
-import { getApiKey, getConfig } from '../utils/config';
+import { getApiKey, getConfig, LOGIN_GUIDANCE } from '../utils/config';
 import { writeOutput } from '../utils/output';
 import { integrationHeaders } from '../utils/integration';
+import { apiFetch } from '../utils/oauth';
 
 type TermsOptions = {
   apiKey?: string;
@@ -31,14 +32,13 @@ export async function requestTerms(
   if (!provider.trim() || provider.length > 200)
     throw new Error('Provide a provider ID of 1-200 characters.');
   const key = getApiKey(options.apiKey);
-  if (!key)
-    throw new Error('A Firecrawl API key is required. Run firecrawl login.');
+  if (!key) throw new Error(`Not authenticated. ${LOGIN_GUIDANCE}`);
   const base = (
     options.apiUrl ||
     getConfig().apiUrl ||
     'https://api.firecrawl.dev'
   ).replace(/\/$/, '');
-  const response = await fetch(`${base}/exchange/provider-terms`, {
+  const response = await apiFetch(`${base}/exchange/provider-terms`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${key}`,

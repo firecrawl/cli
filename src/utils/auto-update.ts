@@ -57,8 +57,7 @@ interface AutoUpdateState {
 }
 
 type Outcome =
-  | { status: 'installed' }
-  | { status: 'pending' | 'failed'; message: string };
+  { status: 'installed' } | { status: 'pending' | 'failed'; message: string };
 type Log = (message: string) => void;
 
 function firecrawlDir(): string {

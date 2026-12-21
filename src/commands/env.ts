@@ -5,8 +5,11 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { getApiKey } from '../utils/config';
+import { getApiKey, isUsingOAuthLogin } from '../utils/config';
 import { ensureAuthenticated } from '../utils/auth';
+
+export const DEVICE_LOGIN_HAS_NO_KEY =
+  'This CLI is signed in with a device login, which has no API key to write. Set FIRECRAWL_API_KEY or pass --api-key with a key from https://www.firecrawl.dev/app/api-keys.';
 
 export interface EnvPullOptions {
   file?: string;
@@ -19,7 +22,13 @@ export interface EnvPullOptions {
 export async function handleEnvPullCommand(
   options: EnvPullOptions = {}
 ): Promise<void> {
+  if (isUsingOAuthLogin()) {
+    throw new Error(DEVICE_LOGIN_HAS_NO_KEY);
+  }
   const apiKey = getApiKey() || (await ensureAuthenticated());
+  if (isUsingOAuthLogin(apiKey)) {
+    throw new Error(DEVICE_LOGIN_HAS_NO_KEY);
+  }
 
   const envFile = options.file || '.env';
   const envPath = path.resolve(process.cwd(), envFile);
