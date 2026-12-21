@@ -4,6 +4,7 @@
  */
 
 import { promises as fs } from 'fs';
+import os from 'os';
 import path from 'path';
 import packageJson from '../../package.json';
 import { isAuthenticated } from '../utils/auth';
@@ -265,6 +266,27 @@ function formatNumber(num: number): string {
 /**
  * Check local repo status for .gitignore and .firecrawl
  */
+/**
+ * Files and directories the CLI keeps in `~/.firecrawl` for itself. When the
+ * status command runs from the home directory, the project directory and the
+ * CLI's own state directory are the same one, and counting these as scraped
+ * sites reports the CLI's bookkeeping as user output (issue #399).
+ *
+ * auto-update.ts writes the four auto-update entries, update-notice.ts the
+ * update check, skill-update-notice.ts the skill check, and managed-paths.ts
+ * the two managed installation directories.
+ */
+const CLI_STATE_ENTRIES = new Set([
+  'auto-update.json',
+  'auto-update-state.json',
+  'auto-update.lock',
+  'auto-update.log',
+  'update-check.json',
+  'skill-update-check.json',
+  'versions',
+  'pointers',
+]);
+
 async function getLocalStatus(cwd: string): Promise<LocalStatus> {
   const gitignorePath = path.join(cwd, '.gitignore');
   let gitignoreExists = false;
@@ -289,11 +311,25 @@ async function getLocalStatus(cwd: string): Promise<LocalStatus> {
   let firecrawlDirExists = false;
   let firecrawlFileCount = 0;
 
+  // The state entries only exist in the CLI's own directory, so a project
+  // directory which happens to sit there is the only case which needs them
+  // excluded.
+  let isCliStateDir = false;
+  try {
+    isCliStateDir =
+      path.resolve(firecrawlDir) === path.resolve(os.homedir(), '.firecrawl');
+  } catch {
+    isCliStateDir = false;
+  }
+
   async function countFiles(dir: string): Promise<number> {
     let count = 0;
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.name === 'scratchpad') {
+        continue;
+      }
+      if (isCliStateDir && CLI_STATE_ENTRIES.has(entry.name)) {
         continue;
       }
       const fullPath = path.join(dir, entry.name);

@@ -13,6 +13,16 @@ import { loadCredentials } from '../../utils/credentials';
 import { LoginExpiredError } from '../../utils/oauth';
 import { setupTest, teardownTest } from '../utils/mock-client';
 
+const mockHome = vi.hoisted(() => ({ dir: '' }));
+
+vi.mock('os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('os')>();
+  const homedir = () => mockHome.dir || actual.homedir();
+  // status.ts imports the module's default export, so the mock has to carry
+  // the same override on both shapes.
+  return { ...actual, homedir, default: { ...actual, homedir } };
+});
+
 vi.mock('../../utils/credentials', async () => {
   const actual = await vi.importActual('../../utils/credentials');
   return {
@@ -327,5 +337,62 @@ describe('handleStatusCommand', () => {
       concurrency: { active: 2, max: 8 },
       credits: { remaining: 9999, plan: 10000 },
     });
+  });
+
+  it('does not count the CLI state files in ~/.firecrawl as scraped sites', async () => {
+    // Running from the home directory makes the project directory and the
+    // CLI's own state directory the same one, so the files auto-update and
+    // the update notices keep there were reported as scraped pages
+    // (issue #399).
+    delete process.env.FIRECRAWL_API_KEY;
+    initializeConfig({ apiKey: undefined });
+    mockHome.dir = tmpDir;
+    try {
+      const firecrawlDir = path.join(tmpDir, '.firecrawl');
+      fs.mkdirSync(path.join(firecrawlDir, 'versions'), { recursive: true });
+      for (const name of [
+        'auto-update.json',
+        'auto-update-state.json',
+        'auto-update.lock',
+        'auto-update.log',
+        'update-check.json',
+        'skill-update-check.json',
+      ]) {
+        fs.writeFileSync(path.join(firecrawlDir, name), '{}');
+      }
+      fs.writeFileSync(path.join(firecrawlDir, 'page-1.md'), '# One');
+
+      await handleStatusCommand({ json: true });
+
+      expect(JSON.parse(stdoutText).local).toMatchObject({
+        firecrawlDirExists: true,
+        firecrawlFileCount: 1,
+      });
+    } finally {
+      mockHome.dir = '';
+    }
+  });
+
+  it('still counts every file in a project .firecrawl directory', async () => {
+    // The exclusion is only for the CLI's own directory: a project which
+    // happens to hold a file named like a state file keeps it counted.
+    delete process.env.FIRECRAWL_API_KEY;
+    initializeConfig({ apiKey: undefined });
+    mockHome.dir = path.join(tmpDir, 'elsewhere');
+    try {
+      const firecrawlDir = path.join(tmpDir, '.firecrawl');
+      fs.mkdirSync(firecrawlDir, { recursive: true });
+      fs.writeFileSync(path.join(firecrawlDir, 'auto-update.log'), 'mine');
+      fs.writeFileSync(path.join(firecrawlDir, 'page-1.md'), '# One');
+
+      await handleStatusCommand({ json: true });
+
+      expect(JSON.parse(stdoutText).local).toMatchObject({
+        firecrawlDirExists: true,
+        firecrawlFileCount: 2,
+      });
+    } finally {
+      mockHome.dir = '';
+    }
   });
 });
