@@ -20,6 +20,7 @@ import {
   installHermesMcp,
   installOpenClawMcp,
   installSkillsForAgent,
+  quoteCmdCommand,
 } from '../../commands/setup';
 import {
   ALL_SKILL_REPOS,
@@ -1578,7 +1579,9 @@ describe('handleSetupCommand', () => {
       expect(command).toBe('cmd.exe');
       expect(passthruArgs.slice(0, 3)).toEqual(['/d', '/s', '/c']);
       expect(opts?.windowsVerbatimArguments).toBe(true);
-      expect(passthruArgs[3]).toContain(`^\"${path.join(bin, 'npx.CMD')}^\"`);
+      const expectedCommand = `"${path.join(bin, 'npx.CMD')}"`;
+      expect(passthruArgs[3].startsWith(`"${expectedCommand} `)).toBe(true);
+      expect(passthruArgs[3]).not.toContain(`^"${path.join(bin, 'npx.CMD')}^"`);
       expect(passthruArgs[3]).toContain('add-mcp@1.14.0');
       expect(passthruArgs[3]).toContain(
         '^"Authorization: Bearer ${FIRECRAWL_API_KEY}^"'
@@ -1594,6 +1597,26 @@ describe('handleSetupCommand', () => {
       else process.env.ComSpec = originalComspec;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('quotes Windows cmd.exe command paths without caret-escaping outer quotes', () => {
+    expect(quoteCmdCommand('C:\\Program Files\\nodejs\\npx.cmd')).toBe(
+      '"C:\\Program Files\\nodejs\\npx.cmd"'
+    );
+    expect(quoteCmdCommand('C:\\Program Files (x86)\\a&b\\npx.cmd')).toBe(
+      '"C:\\Program Files (x86)\\a&b\\npx.cmd"'
+    );
+    expect(quoteCmdCommand('C:\\Users\\%USERNAME%\\!TMP!\\npx.cmd')).toBe(
+      '"C:\\Users\\"^%"USERNAME"^%"\\"^!"TMP"^!"\\npx.cmd"'
+    );
+    expect(quoteCmdCommand('%FOO%')).toBe('^%"FOO"^%');
+    expect(quoteCmdCommand('')).toBe('""');
+    expect(() => quoteCmdCommand('C:\\bad"path\\npx.cmd')).toThrow(
+      'unsupported quote character'
+    );
+    expect(() => quoteCmdCommand('C:\\bad\npath\\npx.cmd')).toThrow(
+      'unsupported control character'
+    );
   });
 
   it('launches a native Codex executable directly on win32', async () => {
