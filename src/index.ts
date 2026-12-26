@@ -903,8 +903,8 @@ function createDownloadCommand(): Command {
     'after',
     `
 Examples:
-  firecrawl download https://docs.example.com --limit 50 --yes
-  firecrawl download https://example.com --include-paths /blog,/docs --only-main-content
+  firecrawl experimental download https://docs.example.com --limit 50 --yes
+  firecrawl experimental download https://example.com --include-paths /blog,/docs --only-main-content
 `
   );
 
