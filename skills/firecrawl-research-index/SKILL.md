@@ -60,6 +60,13 @@ There is **no fixed recipe**. Read the query, decide what kind it is, and choose
 - **Org / author filtered** ("from \<org\>", "by \<author\>") → topical match isn't enough; verify authorship from the listed authors and affiliation with `read_paper` (search results list author names but not affiliations) before keeping a paper.
 - **Compare-against** ("what does paper X benchmark against / build on") → the answer is _inside_ paper X: `read_paper(X, ...)` or `related_papers([X], ..., mode="references")`.
 
+## When the query starts from a news story
+
+- **A news report or social post is a pointer, not a paper record.** When the user says "I saw news of a recent paper/preprint", search the paper index with at least three framings: the exact system name; the claimed behavior ("performs", "controls", "records"); and the modality plus species. Inspect the candidates before answering. If no paper record exists, say so explicitly and cite the news/demo separately — never call a demo a preprint.
+- **Separate analysis from physical acquisition.** An "AI agent for neural recordings" may only analyze existing data (spike sorting, cell-type classification, imaging cleanup) rather than operate the rig. Check the abstract/methods for instrument control, stimulus delivery, surgery, or closed-loop acquisition before saying the agent performs recordings.
+- **Use modality synonyms; the news label is often imprecise.** "Neurophysiological recordings" can mean electrophysiology, EEG, calcium imaging, or functional ultrasound. Search each modality (and "agentic instrument control") rather than assuming the reporter used the technical term correctly.
+- **Report the closest candidate and the mismatch.** Give the best paper/preprint with its identifier and status, then name the analysis-only or adjacent papers separately. If the news is only a lab demo, say no paper/preprint was found and list the group's actual preprints if they exist.
+
 ## Principles
 
 - **Two different features share the word "research."** The paper index is `firecrawl_research_*` / `firecrawl research`. The `categories: ["research"]` option on `firecrawl_search` is a website filter — it does point web search at PubMed, bioRxiv, medRxiv, arXiv, and publisher sites, but what comes back is their web pages, not paper records. If a task is about finding papers, the tools in this skill are the ones that read the corpus; reaching for `categories: ["research"]` will quietly answer a different question.
