@@ -23,5 +23,6 @@ export interface GovResult {
 export interface GovSearchResponse {
   success: boolean;
   error?: string;
+  warning?: string;
   data?: { web?: GovResult[] };
 }

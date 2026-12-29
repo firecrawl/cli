@@ -43,7 +43,11 @@ function fmtResult(item: GovResult, index: number): string {
 
 function fmtGov(data: GovSearchResponse): string {
   const results = data.data?.web ?? [];
-  if (results.length === 0) return '(no results)';
+  if (results.length === 0) {
+    return data.warning
+      ? `(no results)\n\nWarning: ${data.warning}`
+      : '(no results)';
+  }
   return results.map(fmtResult).join('\n\n');
 }
 
