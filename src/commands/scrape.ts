@@ -31,6 +31,13 @@ import { executeMap } from './map';
 import { getStatus } from './status';
 import { requireAlexandriaKey } from './alexandria';
 import { withoutToolPrice } from '../utils/alexandria-prices';
+import {
+  lookupSiteProviders,
+  releaseSiteProviderLookup,
+  settleSiteProviderHint,
+} from '../utils/alexandria-hint';
+
+const HINT_WAIT_MS = 500;
 
 /**
  * Output timing information if requested
@@ -278,17 +285,21 @@ export async function executeScrape(
 
   // Execute scrape with timing - only wrap the scrape call in try-catch
   const requestStartTime = Date.now();
+  const keyless = isKeylessMode(
+    options.apiKey,
+    options.apiUrl,
+    options.keyless
+  );
+  const siteLookup =
+    options.domainTools || options.lockdown || keyless
+      ? undefined
+      : lookupSiteProviders(options.url, options);
 
   try {
     if (options.domainTools) {
       requireAlexandriaKey(options.apiKey);
     }
     let result: any;
-    const keyless = isKeylessMode(
-      options.apiKey,
-      options.apiUrl,
-      options.keyless
-    );
     if (keyless) {
       // Keyless free tier: header-less request. The API identifies the CLI via
       // the `integration: 'cli'` field already in scrapeParams.
@@ -334,6 +345,10 @@ export async function executeScrape(
       }
     }
 
+    const hint =
+      siteLookup && (await settleSiteProviderHint(siteLookup, HINT_WAIT_MS));
+    if (hint) process.stderr.write(`${hint}\n`);
+
     return {
       success: true,
       data: Array.isArray(result?.tools)
@@ -341,6 +356,7 @@ export async function executeScrape(
         : result,
     };
   } catch (error) {
+    if (siteLookup) releaseSiteProviderLookup(siteLookup);
     const requestEndTime = Date.now();
     outputTiming(options, requestStartTime, requestEndTime, error);
 
