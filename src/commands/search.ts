@@ -853,8 +853,16 @@ export async function handleSearchCommand(
     options.pretty ||
     Boolean(options.select && options.select.length > 0);
 
+  const noGovResultsWarning =
+    options.categories?.includes('gov') && !result.data.web?.length
+      ? result.warning
+      : undefined;
+
   if (!hasResults && !wantsJson) {
     console.log('No results found.');
+    if (noGovResultsWarning) {
+      console.log(`\nWarning: ${noGovResultsWarning}`);
+    }
     return;
   }
 
@@ -892,6 +900,9 @@ export async function handleSearchCommand(
             .value as SearchResultData)
         : result.data;
     outputContent = formatSearchReadable(readableData, options);
+    if (noGovResultsWarning) {
+      outputContent += `\nWarning: ${noGovResultsWarning}\n`;
+    }
   }
 
   writeOutput(outputContent, options.output, !!options.output);
