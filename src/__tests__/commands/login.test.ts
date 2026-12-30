@@ -334,6 +334,24 @@ describe('handleLoginCommand', () => {
     });
   });
 
+  it('uses device login on headless hosts for an equivalent Cloud URL', async () => {
+    process.env.SSH_CONNECTION = '10.0.0.1 51234 10.0.0.2 22';
+    const deviceSpy = vi.spyOn(auth, 'deviceLogin').mockResolvedValue({
+      apiKey: 'fc-fallback-key',
+      apiUrl: 'https://api.firecrawl.dev',
+    });
+
+    await handleLoginCommand({
+      apiUrl: 'https://API.FIRECRAWL.DEV:443/',
+      webUrl: WEB_HOST,
+    });
+
+    expect(deviceSpy).toHaveBeenCalledWith(WEB_HOST, {
+      noBrowser: true,
+      fallbackToBrowser: true,
+    });
+  });
+
   it('keeps custom --api-url persistence unchanged even on headless hosts', async () => {
     process.env.SSH_CONNECTION = '10.0.0.1 51234 10.0.0.2 22';
     vi.mocked(credentials.loadCredentials).mockReturnValue({

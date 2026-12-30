@@ -8,7 +8,7 @@ import {
   saveCredentials,
   getConfigDirectoryPath,
 } from '../utils/credentials';
-import { updateConfig, getApiKey } from '../utils/config';
+import { updateConfig, getApiKey, isCustomApiUrl } from '../utils/config';
 import {
   browserLogin,
   deviceLogin,
@@ -101,7 +101,7 @@ export async function handleLoginCommand(
   options: LoginOptions = {}
 ): Promise<void> {
   const apiUrl = options.apiUrl?.replace(/\/+$/, '') || DEFAULT_API_URL;
-  const isCustomUrl = apiUrl !== DEFAULT_API_URL;
+  const isCustomUrl = isCustomApiUrl(apiUrl);
 
   let resolved: ResolvedLoginMethod;
   try {

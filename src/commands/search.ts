@@ -234,25 +234,31 @@ export function buildSearchRequestBody(options: SearchOptions): {
     limit: options.limit ?? DEFAULT_SEARCH_LIMIT,
     integration: 'cli',
   };
-  searchParams.toolDetail = options.toolDetail ?? 'compact';
+  const customApiUrl = !keyless && isCustomApiUrl(options.apiUrl);
+  if (!customApiUrl || options.toolDetail !== undefined) {
+    searchParams.toolDetail = options.toolDetail ?? 'compact';
+  }
 
-  // Authenticated searches always include Alexandria, keeping the requested sources.
+  // Cloud searches with an API key include Alexandria by default.
   // Forced keyless mode bypasses stored credentials and never adds Alexandria.
   const requestedSources: SearchSource[] = options.sources?.length
     ? [...new Set(options.sources)]
     : ['web'];
   const addsAlexandria =
     !keyless &&
+    !customApiUrl &&
     !!getApiKey(options.apiKey) &&
     !requestedSources.includes('alexandria');
   const sources: SearchSource[] = addsAlexandria
     ? [...requestedSources, 'alexandria']
     : requestedSources;
   searchParams.sources = sources.map((source) => ({ type: source }));
-  searchParams.domainTools =
-    options.domainTools ??
-    (sources.includes('alexandria') &&
-      sources.some((source) => source !== 'alexandria'));
+  if (!customApiUrl || options.domainTools !== undefined) {
+    searchParams.domainTools =
+      options.domainTools ??
+      (sources.includes('alexandria') &&
+        sources.some((source) => source !== 'alexandria'));
+  }
 
   if (options.highlights !== undefined) {
     searchParams.highlights = options.highlights;
