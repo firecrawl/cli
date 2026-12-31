@@ -1327,6 +1327,19 @@ describe('handleSetupCommand', () => {
       expect(execFileSync).not.toHaveBeenCalled();
     });
 
+    it('honors XDG_CONFIG_HOME for Devin Local', async () => {
+      if (process.platform === 'win32') return;
+      const xdg = path.join(home, 'xdg');
+      process.env.XDG_CONFIG_HOME = xdg;
+
+      await installMcp({ agent: 'devin-local', keyless: true });
+
+      expect(
+        readJsonc(path.join(xdg, 'devin', 'mcp_config.json')).mcpServers
+      ).toEqual({ firecrawl: { url: 'https://mcp.firecrawl.dev/v2/mcp' } });
+      expect(existsSync(devinPath())).toBe(false);
+    });
+
     it('refuses --project for Windsurf', async () => {
       await expect(
         installMcp({ agent: 'windsurf', keyless: true, project: true })

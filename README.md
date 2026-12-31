@@ -233,9 +233,10 @@ Antigravity, Amp, Grok Build, Zed, Hermes Agent, and OpenClaw in one run. The
 `grok` (or `grok-build`, `grok-cli`), and `zed`. Amp, Grok Build, Windsurf, and Zed are written to their user settings, so they do not take
 `--project`: Amp to `~/.config/amp/settings.json` (or an existing
 `settings.jsonc` when there is no `settings.json`), Grok Build to
-`~/.grok/config.toml`, Windsurf (now Devin Local; `--agent windsurf` or
-`devin`) to `~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json`
-on Windows), and Zed to `~/.config/zed/settings.json`
+`~/.grok/config.toml`, Windsurf (now Devin Local; `--agent windsurf`,
+`devin`, or `devin-local`) to `~/.config/devin/mcp_config.json`
+(`$XDG_CONFIG_HOME/devin/mcp_config.json` when it is set,
+`%APPDATA%\devin\mcp_config.json` on Windows), and Zed to `~/.config/zed/settings.json`
 (`$XDG_CONFIG_HOME/zed/settings.json` on Linux when it is set,
 `%APPDATA%\Zed\settings.json` on Windows). Clients that cannot be
 configured on this machine (for example OpenClaw when the `openclaw` command is

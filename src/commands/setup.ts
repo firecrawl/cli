@@ -101,7 +101,7 @@ const ADD_MCP_LAUNCH_AGENTS: Record<string, string> = {
 const CONFIG_FILE_CLIENTS = {
   amp: 'Amp',
   'grok-build': 'Grok Build',
-  windsurf: 'Windsurf',
+  windsurf: 'Devin Local',
   zed: 'Zed',
 } as const;
 type ConfigFileClient = keyof typeof CONFIG_FILE_CLIENTS;
