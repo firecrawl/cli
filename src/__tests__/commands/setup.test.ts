@@ -922,8 +922,13 @@ describe('handleSetupCommand', () => {
 
       const commands = vi.mocked(execFileSync).mock.calls.map(([cmd]) => cmd);
       expect(commands).not.toContain('openclaw');
-      expect(commands.filter((cmd) => cmd === 'npx')).toHaveLength(8);
+      expect(commands.filter((cmd) => cmd === 'npx')).toHaveLength(7);
       expect(existsSync(path.join(home, '.hermes', 'config.yaml'))).toBe(true);
+      if (process.platform !== 'win32' && !process.env.XDG_CONFIG_HOME) {
+        expect(
+          existsSync(path.join(home, '.config', 'devin', 'mcp_config.json'))
+        ).toBe(true);
+      }
       const output = log.mock.calls.flat().join('\n');
       expect(output).toContain('Skipping OpenClaw: openclaw not found on PATH');
       expect(output).toMatch(/Configured: .*Gemini CLI.*Hermes Agent/);
@@ -999,7 +1004,7 @@ describe('handleSetupCommand', () => {
         .mock.calls.map(([cmd, args]) =>
           [cmd, ...((args as string[] | undefined) ?? [])].join(' ')
         );
-      expect(invoked.filter((line) => /\bnpx\b/.test(line))).toHaveLength(8);
+      expect(invoked.filter((line) => /\bnpx\b/.test(line))).toHaveLength(7);
       expect(invoked.some((line) => /\bopenclaw\b/.test(line))).toBe(true);
       expect(existsSync(path.join(home, '.hermes', 'config.yaml'))).toBe(true);
     } finally {
@@ -1055,7 +1060,7 @@ describe('handleSetupCommand', () => {
         .mock.calls.filter(([, args]) =>
           (args as string[])?.includes('add-mcp@1.14.0')
         );
-      expect(addMcpCalls).toHaveLength(8);
+      expect(addMcpCalls).toHaveLength(7);
       expect(addMcpCalls.flat(2)).not.toContain('--global');
       expect(
         readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf-8')
@@ -1283,6 +1288,50 @@ describe('handleSetupCommand', () => {
       expect(readJsonc(zedPath()).context_servers).toEqual({
         firecrawl: { url: 'https://mcp.firecrawl.dev/v2/mcp' },
       });
+    });
+
+    const devinPath = () =>
+      process.platform === 'win32'
+        ? path.join(home, 'AppData', 'Roaming', 'devin', 'mcp_config.json')
+        : path.join(home, '.config', 'devin', 'mcp_config.json');
+
+    it('writes Windsurf to the Devin Local MCP config, not the legacy Codeium path', async () => {
+      process.env.FIRECRAWL_API_KEY = 'fc-test-key';
+      mkdirSync(path.dirname(devinPath()), { recursive: true });
+      writeFileSync(
+        devinPath(),
+        '{\n  "mcpServers": {\n    "linear": { "url": "https://mcp.linear.app/mcp" }\n  }\n}\n'
+      );
+      const legacyPath = path.join(
+        home,
+        '.codeium',
+        'windsurf',
+        'mcp_config.json'
+      );
+
+      await handleSetupCommand('mcp', { agent: 'windsurf', yes: true });
+      const first = readFileSync(devinPath(), 'utf-8');
+      await handleSetupCommand('mcp', { agent: 'devin', yes: true });
+
+      const raw = readFileSync(devinPath(), 'utf-8');
+      expect(raw).toBe(first);
+      expect(raw).not.toContain('fc-test-key');
+      expect(readJsonc(devinPath()).mcpServers).toEqual({
+        linear: { url: 'https://mcp.linear.app/mcp' },
+        firecrawl: {
+          url: 'https://mcp.firecrawl.dev/v2/mcp',
+          headers: { Authorization: 'Bearer ${env:FIRECRAWL_API_KEY}' },
+        },
+      });
+      expect(existsSync(legacyPath)).toBe(false);
+      expect(execFileSync).not.toHaveBeenCalled();
+    });
+
+    it('refuses --project for Windsurf', async () => {
+      await expect(
+        installMcp({ agent: 'windsurf', keyless: true, project: true })
+      ).rejects.toThrow('rerun without --project');
+      expect(existsSync(devinPath())).toBe(false);
     });
 
     it('honors XDG_CONFIG_HOME for Zed on Linux', async () => {
