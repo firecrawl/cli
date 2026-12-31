@@ -55,6 +55,19 @@ function appSupportDir(name: string): string {
   return path.join(home, '.config', name);
 }
 
+function devinConfigDir(): string {
+  if (platform === 'win32') {
+    return path.join(
+      process.env.APPDATA || path.join(home, 'AppData', 'Roaming'),
+      'devin'
+    );
+  }
+  return path.join(
+    process.env.XDG_CONFIG_HOME || path.join(home, '.config'),
+    'devin'
+  );
+}
+
 const SPECS: AgentSpec[] = [
   {
     id: 'cursor',
@@ -99,10 +112,13 @@ const SPECS: AgentSpec[] = [
     id: 'windsurf',
     name: 'Windsurf',
     presencePaths: () => [
+      devinConfigDir(),
       path.join(home, '.codeium', 'windsurf'),
       path.join(home, '.windsurf'),
     ],
+    // Devin Local still imports the legacy Windsurf file, so check both.
     mcpConfigPaths: () => [
+      path.join(devinConfigDir(), 'mcp_config.json'),
       path.join(home, '.codeium', 'windsurf', 'mcp_config.json'),
     ],
   },

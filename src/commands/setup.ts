@@ -94,7 +94,6 @@ const ADD_MCP_LAUNCH_AGENTS: Record<string, string> = {
   opencode: 'OpenCode',
   cursor: 'Cursor',
   'gemini-cli': 'Gemini CLI',
-  windsurf: 'Windsurf',
   antigravity: 'Antigravity',
 };
 
@@ -102,6 +101,7 @@ const ADD_MCP_LAUNCH_AGENTS: Record<string, string> = {
 const CONFIG_FILE_CLIENTS = {
   amp: 'Amp',
   'grok-build': 'Grok Build',
+  windsurf: 'Devin Local',
   zed: 'Zed',
 } as const;
 type ConfigFileClient = keyof typeof CONFIG_FILE_CLIENTS;
@@ -324,7 +324,9 @@ function resolveMcpAgent(agent: string | undefined): ResolvedMcpAgent {
     case 'gemini-cli':
       return { kind: 'add-mcp', agent: 'gemini-cli' };
     case 'windsurf':
-      return { kind: 'add-mcp', agent: 'windsurf' };
+    case 'devin':
+    case 'devin-local':
+      return { kind: 'config-file', client: 'windsurf' };
     case 'antigravity':
       return { kind: 'add-mcp', agent: 'antigravity' };
     case 'amp':
@@ -1010,6 +1012,14 @@ function configFileMcpPath(client: ConfigFileClient): string {
     }
     case 'grok-build':
       return path.join(home, '.grok', 'config.toml');
+    case 'windsurf': {
+      // Windsurf is now Devin Local, which reads user MCP servers from here.
+      const configDir =
+        process.platform === 'win32'
+          ? process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+          : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+      return path.join(configDir, 'devin', 'mcp_config.json');
+    }
     case 'zed': {
       if (process.platform === 'win32') {
         const appData =
@@ -1172,7 +1182,13 @@ function tomlTopLevelLineStarts(content: string): Set<number> {
   return starts;
 }
 
-/** Write the hosted Firecrawl MCP entry into Amp, Grok Build or Zed user settings. */
+const CONFIG_FILE_SERVERS_KEY = {
+  amp: 'amp.mcpServers',
+  windsurf: 'mcpServers',
+  zed: 'context_servers',
+} as const;
+
+/** Write the hosted Firecrawl MCP entry into a config-file client's user settings. */
 async function installConfigFileMcp(
   client: ConfigFileClient,
   runtimeEnv: NodeJS.ProcessEnv = process.env,
@@ -1189,10 +1205,7 @@ async function installConfigFileMcp(
       ? upsertGrokServer(existing, entry, configPath)
       : upsertJsoncServer(
           existing,
-          [
-            client === 'amp' ? 'amp.mcpServers' : 'context_servers',
-            'firecrawl',
-          ],
+          [CONFIG_FILE_SERVERS_KEY[client], 'firecrawl'],
           entry,
           configPath
         );
