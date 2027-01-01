@@ -283,6 +283,19 @@ function researchLimit(options: {
   return options.k ?? options.limit;
 }
 
+/**
+ * `--k` is the older name for the result count on the index and research
+ * commands. It stays supported because the skills documentation uses it, but
+ * it is shown in `--help` so it can be told apart from the single-dash
+ * `-k, --api-key` shortcut.
+ */
+function limitAliasOption(): Option {
+  return new Option(
+    '--k <number>',
+    'Alias for --limit: number of results to return. The single-dash -k is the API key shortcut, not a count.'
+  ).argParser(parseInt);
+}
+
 function parseNonEmpty(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) throw new InvalidArgumentError('Must not be empty.');
@@ -1815,7 +1828,7 @@ function createDeveloperCommand(): Command {
       'Number of results to return (default: 10, max: 100)',
       parseInt
     )
-    .addOption(new Option('--k <number>').argParser(parseInt).hideHelp())
+    .addOption(limitAliasOption())
     .option(
       '-k, --api-key <key>',
       'Firecrawl API key (overrides global --api-key)'
@@ -1864,7 +1877,7 @@ function createGovCommand(): Command {
       'Number of results to return (default: 10, max: 100)',
       parseInt
     )
-    .addOption(new Option('--k <number>').argParser(parseInt).hideHelp())
+    .addOption(limitAliasOption())
     .option(
       '--jurisdiction <code>',
       'Keep only pages of one jurisdiction: "us" for federal, or "us-" plus a two-letter state or territory code, such as "us-ca" or "us-dc"',
@@ -1978,7 +1991,7 @@ Examples:
       'Number of results to return (default: 40)',
       parseInt
     )
-    .addOption(new Option('--k <number>').argParser(parseInt).hideHelp())
+    .addOption(limitAliasOption())
     .option(
       '--authors <authors>',
       'Comma-separated author substring filter(s); all must match case-insensitively'
@@ -2076,7 +2089,7 @@ Examples:
       'Number of results to return (default: 40)',
       parseInt
     )
-    .addOption(new Option('--k <number>').argParser(parseInt).hideHelp())
+    .addOption(limitAliasOption())
     .option(
       '--rerank',
       'Apply an additional rerank over the fused candidates',
@@ -2133,7 +2146,7 @@ Examples:
       'Number of passages to return (default: 4)',
       parseInt
     )
-    .addOption(new Option('--k <number>').argParser(parseInt).hideHelp())
+    .addOption(limitAliasOption())
     .option(
       '-k, --api-key <key>',
       'Firecrawl API key (overrides global --api-key)'

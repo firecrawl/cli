@@ -1226,4 +1226,28 @@ describe('CLI argv parsing', { timeout: 30000 }, () => {
       }
     }
   );
+
+  testWithBuiltCli(
+    'documents the --k result-count alias next to --limit',
+    () => {
+      for (const args of [
+        ['developer', '--help'],
+        ['gov', '--help'],
+        ['research', 'search-papers', '--help'],
+        ['research', 'related-papers', '--help'],
+        ['research', 'read-paper', '--help'],
+      ]) {
+        const result = spawnSync(process.execPath, [cliPath, ...args], {
+          encoding: 'utf8',
+        });
+        const label = args.join(' ');
+        expect(result.status, `${label}: ${result.stderr}`).toBe(0);
+        const help = result.stdout.replace(/\s+/g, ' ');
+        expect(help, label).toContain('--k <number>');
+        expect(help, label).toContain('Alias for --limit');
+        expect(help, label).toContain('--limit <number>');
+        expect(help, label).toContain('-k, --api-key <key>');
+      }
+    }
+  );
 });
