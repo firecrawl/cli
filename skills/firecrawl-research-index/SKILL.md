@@ -16,13 +16,15 @@ There is **no fixed recipe**. Read the query, decide what kind it is, and choose
 ## The tools, and what each is uniquely good at
 
 - MCP: **`firecrawl_research_search_papers(query, k?, sort?, from?, to?)`**
-  CLI: **`firecrawl research search-papers <query> [--k <number>] [--sort <relevance|date_desc>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>]`**
+  CLI: **`firecrawl research search-papers <query> [--limit <number>] [--authors <authors>] [--categories <categories>] [--sort <relevance|date_desc>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>]`**
   Semantic (HyDE) search over **abstracts**. The natural first move for almost any query.
+  `--limit` sets the number of results (default 40) — in the CLI `-k` is the global `--api-key` flag, not the result count.
+  `--authors` and `--categories` filter the hits (all must match); `--categories` takes arXiv taxonomy labels such as `cs.LG,cs.IR`, and PubMed/bioRxiv/medRxiv records carry none, so omit it for biomedical queries.
   Use `date_desc` for the newest of the most relevant matches; it does not list every paper in a date range, so add `from` (and `to`) to bound the dates.
   If results look thin or all-alike, re-run with a different framing (sibling domain, rival method, dataset/benchmark name) rather than giving up.
 
 - MCP: **`firecrawl_research_related_papers(seed_ids, intent, mode?, k?)`**
-  CLI: **`firecrawl research related-papers <seedIds...> --intent <intent> [--mode <similar|citers|references>] [--k <number>]`**
+  CLI: **`firecrawl research related-papers <seedIds...> --intent <intent> [--mode <similar|citers|references>] [--limit <number>] [--rerank]`**
   Semantic and structural expansion, ranked to your `intent`.
   This reaches papers semantic search _cannot_, and it's how you turn one good hit into the rest of a set.
   `mode=similar` → niche siblings; `citers` → who uses/builds on the seeds; `references` → what they build on / compare against.
@@ -34,7 +36,7 @@ There is **no fixed recipe**. Read the query, decide what kind it is, and choose
   This does **not** read the paper body; use `read_paper` for specific full-text questions.
 
 - MCP: **`firecrawl_research_read_paper(id, question)`**
-  CLI: **`firecrawl research read-paper <id> --question <question>`**
+  CLI: **`firecrawl research read-paper <id> --question <question> [--limit <number>]`**
   In-body passages of **one** paper, to verify a load-bearing constraint (a method actually used, a score actually reported, an affiliation, what a paper compares to).
   Use it to settle a specific doubt, not on everything.
 
