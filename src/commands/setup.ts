@@ -134,6 +134,26 @@ function escapeCmdArg(arg: string): string {
   return quoted.replace(CMD_META_CHARS, '^$1');
 }
 
+/** Quote the command token itself for cmd.exe `/d /s /c`.
+ * Unlike arguments, cmd.exe parses the command path directly so `^"` becomes a
+ * literal quote and breaks paths with spaces (e.g. `C:\Program Files\...`).
+ * Wrap path segments in real quotes, keeping `%` and `!` unquoted and
+ * caret-escaped so cmd.exe does not expand `%VAR%` or `!VAR!`. */
+export function quoteCmdCommand(command: string): string {
+  rejectCommandControlCharacters(command, 'Command');
+  if (command.includes('"')) {
+    throw new Error('Command path contains an unsupported quote character.');
+  }
+  if (command.length === 0) {
+    return '""';
+  }
+  return command
+    .split(/([%!])/)
+    .filter(Boolean)
+    .map((part) => (part === '%' || part === '!' ? `^${part}` : `"${part}"`))
+    .join('');
+}
+
 function windowsPathExtensions(env: NodeJS.ProcessEnv): string[] {
   const configured = env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD';
   return configured
@@ -224,7 +244,7 @@ function runClientCommand(
     return;
   }
 
-  const line = [escapeCmdArg(resolved), ...args.map(escapeCmdArg)].join(' ');
+  const line = [quoteCmdCommand(resolved), ...args.map(escapeCmdArg)].join(' ');
   const comspec = env.ComSpec ?? env.COMSPEC ?? 'cmd.exe';
   const windowsOptions = {
     ...options,
