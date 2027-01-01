@@ -899,6 +899,15 @@ function createDownloadCommand(): Command {
       });
     });
 
+  downloadCmd.addHelpText(
+    'after',
+    `
+Examples:
+  firecrawl experimental download https://docs.example.com --limit 50 --yes
+  firecrawl experimental download https://example.com --include-paths /blog,/docs --only-main-content
+`
+  );
+
   return addFormatsAlias(downloadCmd);
 }
 
@@ -1059,6 +1068,17 @@ function createCrawlCommand(): Command {
 
       await handleCrawlCommand(crawlOptions);
     });
+
+  crawlCmd.addHelpText(
+    'after',
+    `
+Examples:
+  firecrawl crawl https://example.com --limit 100 --wait --progress
+  firecrawl crawl https://example.com --include-paths /blog,/docs --wait -o crawl.json
+  firecrawl crawl <job-id>
+  firecrawl crawl <job-id> --cancel
+`
+  );
 
   return crawlCmd;
 }
@@ -1376,6 +1396,17 @@ function createMapCommand(): Command {
 
       await handleMapCommand(mapOptions);
     });
+
+  mapCmd.addHelpText(
+    'after',
+    `
+Examples:
+  firecrawl map https://example.com --limit 500
+  firecrawl map https://example.com --search "pricing"
+  firecrawl map https://example.com --jsonl --select url,title
+  firecrawl map https://docs.example.com --limit 20 | firecrawl batch-scrape --stdin --wait
+`
+  );
 
   return mapCmd;
 }
@@ -2717,6 +2748,17 @@ function createAgentCommand(): Command {
           pretty: options.pretty,
         });
       })
+  );
+
+  agentCmd.addHelpText(
+    'after',
+    `
+Examples:
+  firecrawl agent "Find the pricing plans for Firecrawl" --wait
+  firecrawl agent "List the main features" --urls https://example.com/features --wait
+  firecrawl agent "Extract product data" --schema-file ./schema.json --max-credits 100 --wait --json
+  firecrawl agent <job-id>
+`
   );
 
   return agentCmd;
