@@ -1,6 +1,6 @@
 ---
 name: firecrawl-research-index
-description: Find the papers that answer a research query in Firecrawl's research paper index — a corpus of paper abstracts whose largest share is biomedical and life-science literature (PubMed, bioRxiv, medRxiv), alongside arXiv preprints in CS, physics, and math — using semantic search, semantic and structural expansion, and in-body verification. Use this skill for literature-finding and paper-retrieval tasks of any kind, including clinical, biomedical, drug, gene, disease, and other life-science questions, whether the answer is a single paper or a full multi-paper set. The index is reached only through the `firecrawl_research_*` MCP tools or the `firecrawl research` CLI subcommands. Calling `firecrawl_search` with its `categories` option set to `["research"]` is a different feature — it filters ordinary web search to research-affiliated websites (the list includes PubMed, bioRxiv, medRxiv, arXiv, and publisher sites) and returns page results from them, without querying the paper records in this index.
+description: Find the papers that answer a research query in Firecrawl's research paper index — a corpus of paper abstracts whose largest share is biomedical and life-science literature (PubMed, bioRxiv, medRxiv), alongside arXiv preprints in CS, physics, and math — using semantic search, semantic and structural expansion, and in-body verification. Use this skill for literature-finding and paper-retrieval tasks of any kind, including clinical, biomedical, drug, gene, disease, and other life-science questions, whether the answer is a single paper or a full multi-paper set. It also looks up one protein in UniProtKB/Swiss-Prot — curated subcellular location, function, and GO cellular-component terms, each with an evidence label and any cited paper's pmid. The index is reached only through the `firecrawl_research_*` MCP tools or the `firecrawl research` CLI subcommands. Calling `firecrawl_search` with its `categories` option set to `["research"]` is a different feature — it filters ordinary web search to research-affiliated websites (the list includes PubMed, bioRxiv, medRxiv, arXiv, and publisher sites) and returns page results from them, without querying the paper records in this index.
 ---
 
 # Firecrawl Research Index
@@ -38,6 +38,12 @@ There is **no fixed recipe**. Read the query, decide what kind it is, and choose
   In-body passages of **one** paper, to verify a load-bearing constraint (a method actually used, a score actually reported, an affiliation, what a paper compares to).
   Use it to settle a specific doubt, not on everything.
 
+- MCP: **`firecrawl_research_lookup_protein(protein, organism?)`**
+  CLI: **`firecrawl research lookup-protein <protein> [--organism <organism>]`**
+  Curated **UniProtKB/Swiss-Prot** (the reviewed section of UniProt) entry for **one** protein: subcellular location, function, and GO cellular-component terms, each statement with an evidence label and, where UniProt cites one, a `pmid:` id that `inspect_paper` and `read_paper` accept.
+  `protein` is one identifier — a UniProt accession (including an isoform), an entry name, a gene symbol, or an exact protein name — and `organism` (taxon id, scientific name, or common name; default human) scopes a gene symbol or protein name, while accessions and entry names ignore it.
+  It matches whole identifiers and does not read free text, so a free-text question returns `not_found`; use `search_papers` for questions and for lists of proteins. If a symbol names several proteins the result lists candidates as `ambiguous` — run again with one accession. Only evidence labels starting with "Experimental" are measurements.
+
 - MCP: **`firecrawl_search(query, categories: ["research"])`**
   CLI: **`firecrawl search <query> --categories research`**
   **Not this index.** This is a _website_ filter: it restricts a normal web search to a short list of research-affiliated domains — the list does include `pubmed.ncbi.nlm.nih.gov`, `biorxiv.org`, `medrxiv.org`, and `arxiv.org` alongside publisher sites — and returns page results in a `research` group beside `web`, each with `url`, `title`, `description` (the matched passage), `position`, and `category: "research"` — web results carry no `category`, so that is the field to key on when merging.
@@ -59,6 +65,7 @@ There is **no fixed recipe**. Read the query, decide what kind it is, and choose
 - **Superlative / leaderboard** ("best on benchmark X", "largest", "most popular") → the ranking lives on **leaderboards / the web**, not in any single abstract. Use `firecrawl_search` / `firecrawl_scrape` to find the benchmark's leaderboard or rankings, read off the top models/papers, then `search_papers` each to get its paper. As a fallback, search the benchmark and `read_paper` candidates for reported numbers. The hardest kind — cast wide.
 - **Org / author filtered** ("from \<org\>", "by \<author\>") → topical match isn't enough; verify authorship from the listed authors and affiliation with `read_paper` (search results list author names but not affiliations) before keeping a paper.
 - **Compare-against** ("what does paper X benchmark against / build on") → the answer is _inside_ paper X: `read_paper(X, ...)` or `related_papers([X], ..., mode="references")`.
+- **Protein lookup** ("where is X localized", "what does gene Y do") → one `lookup_protein` call with an identifier (accession, entry name, gene symbol, or exact protein name), not a free-text question.
 
 ## Principles
 
