@@ -289,10 +289,10 @@ function researchLimit(options: {
  * it is shown in `--help` so it can be told apart from the single-dash
  * `-k, --api-key` shortcut.
  */
-function limitAliasOption(): Option {
+function limitAliasOption(countNoun = 'results'): Option {
   return new Option(
     '--k <number>',
-    'Alias for --limit: number of results to return. The single-dash -k is the API key shortcut, not a count.'
+    `Alias for --limit: number of ${countNoun} to return. The single-dash -k is the API key shortcut, not a count.`
   ).argParser(parseInt);
 }
 
@@ -2146,7 +2146,7 @@ Examples:
       'Number of passages to return (default: 4)',
       parseInt
     )
-    .addOption(limitAliasOption())
+    .addOption(limitAliasOption('passages'))
     .option(
       '-k, --api-key <key>',
       'Firecrawl API key (overrides global --api-key)'
